@@ -2,6 +2,7 @@
 import { analyze, estimateFps } from './pose.js';
 import { findCrop } from './detect.js';
 import { fingerprint, getAnalysis, putAnalysis, loadState, saveState } from './store.js';
+import * as cloud from './cloud.js';
 
 const NS = 'http://www.w3.org/2000/svg';
 const $ = s => document.querySelector(s);
@@ -63,6 +64,7 @@ const paneHTML = id => `<section class="pane">
   <span class="grp" id="stp${id}" hidden><button data-a="sb" data-p="${id}" aria-label="이 영상 한 프레임 뒤로">◀</button><button data-a="sf" data-p="${id}" aria-label="이 영상 한 프레임 앞으로">▶</button></span>
   <span class="grp"><button data-a="n-" data-p="${id}" aria-label="임팩트 한 프레임 앞당기기">−1</button><small id="of${id}"></small><button data-a="n+" data-p="${id}" aria-label="임팩트 한 프레임 늦추기">+1</button></span>
   <button data-a="load" data-p="${id}">영상 고르기</button>
+  <button data-a="up" data-p="${id}" class="cl" hidden>☁ 올리기</button>
   <button data-a="more" data-p="${id}" aria-expanded="false">⋯ 더보기</button>
   <span class="grp more" id="mr${id}" hidden>
    <button data-a="here" data-p="${id}">여기가 임팩트</button>
@@ -258,11 +260,88 @@ function persist() {
   saved.last = { A: D.A && D.A.name, B: D.B && D.B.name };
   saved.ui = { mode: st.mode, speed: st.speed, skel: st.skel, zoom: st.zoom, trace: st.trace, pos: st.pos };
   saveState(saved);
+  // 올려 둔 영상이면 보정·그림을 클라우드에도 저장(잠시 모았다가 한 번에)
+  IDS.forEach(id => {
+    const d = D[id]; if (!d || !d.rowId) return;
+    clearTimeout(cloudTimer[id]);
+    const p = st.p[id], s = { off: p.off, imp: p.imp, view: p.view, mir: p.mir, dr: st.dr[id] };
+    cloudTimer[id] = setTimeout(() => cloud.saveSettings(d.rowId, s).catch(() => toast('클라우드 저장 실패 — 이 기기에는 저장됨')), 1500);
+  });
+}
+const cloudTimer = {};
+
+// ---- 클라우드: 로그인·내 영상·올리기
+let user = null;
+const sheet = (title, html) => { $('#shT').textContent = title; $('#shBody').innerHTML = html; $('#sheet').hidden = false; };
+const closeSheet = () => { $('#sheet').hidden = true; };
+function authUI() {
+  $('#loginBtn').textContent = user ? '로그아웃' : '로그인';
+  $('#loginBtn').dataset.a = user ? 'logout' : 'login';
+  $('#mineBtn').hidden = !user;
+  document.querySelectorAll('.cl').forEach(b => { b.hidden = !user; });
+}
+function loginSheet() {
+  sheet('로그인', `<p class="note">초대받은 이메일만 로그인할 수 있습니다. 비밀번호 없이, 메일로 온 링크를 누르면 로그인됩니다.<br>영상 비교는 로그인 없이도 쓸 수 있습니다. 로그인은 영상을 올려 두고 다른 기기에서 볼 때만 필요합니다.</p>
+  <form id="lf" class="row" style="margin-top:10px"><input type="email" id="em" required autocomplete="email" placeholder="이메일 주소" aria-label="이메일 주소"><button class="big" type="submit">로그인 링크 받기</button></form><p class="note" id="lm" role="status"></p>`);
+  $('#lf').addEventListener('submit', async e => {
+    e.preventDefault(); const m = $('#lm'); m.textContent = '보내는 중…';
+    try { await cloud.sendLink($('#em').value.trim()); m.textContent = '메일을 보냈습니다. 이 기기에서 메일의 링크를 눌러 주세요.'; }
+    catch (err) { m.textContent = '실패: ' + err.message; }
+  });
+}
+async function mineSheet() {
+  sheet('내 영상', '<p class="note">불러오는 중…</p>');
+  try {
+    const rows = await cloud.list();
+    $('#shBody').innerHTML = rows.length ? rows.map(r => `<div class="item"><div><b>${esc(r.name)}</b><small>${esc(new Date(r.created_at).toLocaleDateString())} · ${(r.duration || 0).toFixed(1)}초 · ${(r.size_bytes / 1048576).toFixed(1)}MB</small></div>
+      <button data-a="openc" data-p="A" data-k="${esc(r.id)}">A에 열기</button><button data-a="openc" data-p="B" data-k="${esc(r.id)}">B에 열기</button><button data-a="delc" data-k="${esc(r.id)}">삭제</button></div>`).join('')
+      : '<p class="note">올려 둔 영상이 없습니다. 영상을 고른 뒤 화면 아래 "☁ 올리기"를 누르세요.</p>';
+  } catch (e) { $('#shBody').innerHTML = `<p class="note">목록을 불러오지 못했습니다: ${esc(e.message)}</p>`; }
+}
+async function openCloud(id, rowId) {
+  closeSheet();
+  showOv(id, '<div><b>내려받는 중…</b></div>');
+  try {
+    const { row, blob } = await cloud.open(rowId);
+    const file = new File([blob], row.name, { type: blob.type });
+    await loadFile(id, file, { rowId, analysis: row.analysis, settings: row.settings, duration: row.duration });
+  } catch (e) { showOv(id, `<div><b>불러오지 못했습니다</b><br><small>${esc(e.message)}</small><br><br><button class="big" data-a="ok" data-p="${id}">닫기</button></div>`); }
+}
+const upData = {};
+async function startUpload(id) {
+  const d = D[id], v = R[id].vd;
+  if (!d || !d.w) return;
+  if (d.rowId) { toast('이미 올려 둔 영상입니다'); return; }
+  st.playing = false; st.p[id].det = false;
+  showOv(id, '<div><b>올릴 영상 만드는 중 0%</b><div class="pg"><i></i></div><small>스윙 구간만, 확대 범위만 잘라 다시 압축합니다</small></div>');
+  const busy = $('#ov' + id); busy.dataset.busy = '1';
+  try {
+    const out = await cloud.compress(v, d, f => { const o = $('#ov' + id); o.querySelector('b').textContent = `올릴 영상 만드는 중 ${Math.round(Math.min(1, f) * 100)}%`; o.querySelector('.pg i').style.width = Math.min(100, f * 100) + '%'; });
+    const p = st.p[id];
+    upData[id] = { out, rebased: cloud.rebase(d, { off: p.off, imp: p.imp, view: p.view, mir: p.mir, dr: st.dr[id] }, out) };
+    const url = URL.createObjectURL(out.blob);
+    showOv(id, `<div><b>올릴 준비가 됐습니다</b><br><small>${(out.s1 - out.s0).toFixed(1)}초 · ${out.outW}×${out.outH} · ${(out.blob.size / 1048576).toFixed(1)}MB (원본 ${d.name})</small>
+      <video src="${url}" controls muted playsinline style="width:100%;max-height:40vh;margin:8px 0;background:#000"></video>
+      <div class="row" style="justify-content:center"><button class="big" data-a="upgo" data-p="${id}">올리기</button><button data-a="upno" data-p="${id}">취소</button></div></div>`);
+  } catch (e) {
+    showOv(id, `<div><b>만들지 못했습니다</b><br><small>${esc(e.message)}</small><br><br><button class="big" data-a="ok" data-p="${id}">닫기</button></div>`);
+  } finally { delete busy.dataset.busy; sync(true); }
+}
+async function finishUpload(id) {
+  const u = upData[id]; if (!u) return;
+  showOv(id, '<div><b>올리는 중…</b></div>');
+  try {
+    await cloud.upload(D[id].name, u.out, u.rebased, u.out.s1 - u.out.s0);
+    delete upData[id];
+    showOv(id, '<div><b>올렸습니다</b><br><small>위쪽 "☁ 내 영상"에서 다른 기기로도 열 수 있습니다</small><br><br><button class="big" data-a="ok" data-p="${id}">닫기</button></div>'.replace('${id}', id));
+  } catch (e) {
+    showOv(id, `<div><b>올리지 못했습니다</b><br><small>${esc(e.message)}</small><br><br><button class="big" data-a="upgo" data-p="${id}">다시 시도</button><button data-a="upno" data-p="${id}">취소</button></div>`);
+  }
 }
 
 // ---- 영상 불러오기와 분석
 const seq = { A: 0, B: 0 };
-async function loadFile(id, file) {
+async function loadFile(id, file, src) {
   const v = R[id].vd, my = ++seq[id];
   const stale = () => my !== seq[id]; // 그사이 다른 영상을 골랐으면 이 작업은 버림
   cancel[id] = false;
@@ -280,13 +359,16 @@ async function loadFile(id, file) {
     showOv(id, `<div><b>이 영상을 열 수 없습니다</b><br><small>${esc(e.message)}<br>아이폰 HEVC 영상은 일부 기기에서 안 열립니다.<br>아이폰 설정 → 카메라 → 포맷 → 호환성 우선으로 찍어 주세요.</small><br><br><button class="big" data-a="load" data-p="${id}">다른 영상 고르기</button></div>`);
     return;
   }
-  d.dur = v.duration; d.fp = fingerprint(file, v.duration); st.p[id].fp = d.fp;
-  let a = await getAnalysis(d.fp);
+  // 브라우저 녹화로 만든 영상은 길이 정보가 없을 수 있음 → 저장해 둔 길이 사용
+  d.dur = isFinite(v.duration) ? v.duration : (src && src.duration) || 0;
+  d.fp = src ? 'cloud:' + src.rowId : fingerprint(file, d.dur); st.p[id].fp = d.fp;
+  d.rowId = src ? src.rowId : null;
+  let a = src ? src.analysis : await getAnalysis(d.fp);
   if (stale()) return;
   if (!a) a = await runAnalysis(id, v, stale);
   if (!a || stale()) return;
   Object.assign(d, a);
-  const old = saved.panes && saved.panes[d.fp];
+  const old = src ? src.settings : saved.panes && saved.panes[d.fp];
   if (old) { Object.assign(st.p[id], { off: old.off || 0, imp: old.imp ?? null, view: old.view || '측면', mir: !!old.mir }); st.dr[id] = old.dr || []; }
   st.t = 0; st.playing = false;
   refresh(); persist();
@@ -347,6 +429,18 @@ function act(a, id, b) {
     case 'more': { const m = $('#mr' + id); m.hidden = !m.hidden; b.setAttribute('aria-expanded', !m.hidden); return; }
     case 'load': pending = id; $('#file').click(); return;
     case 'cancel': cancel[id] = true; return;
+    case 'login': loginSheet(); return;
+    case 'logout': cloud.signOut().then(() => toast('로그아웃했습니다')); return;
+    case 'mine': mineSheet(); return;
+    case 'close': closeSheet(); return;
+    case 'openc': openCloud(id, b.dataset.k); return;
+    case 'delc':
+      if (b.dataset.sure) { b.disabled = true; cloud.remove(b.dataset.k).then(mineSheet).catch(e => toast('삭제 실패: ' + e.message)); }
+      else { b.dataset.sure = '1'; b.textContent = '정말 삭제(되돌릴 수 없음)'; }
+      return;
+    case 'up': startUpload(id); return;
+    case 'upgo': finishUpload(id); return;
+    case 'upno': delete upData[id]; hideOv(id); return;
     case 'ok': hideOv(id); return;
   }
   refresh(); persist();
@@ -356,7 +450,8 @@ const lastSeek = { A: -1, B: -1 };
 function sync(force) {
   IDS.forEach(id => {
     // 영상 여는 중·분석 중에는 건드리지 않음
-    if (!ready(id) || (!$('#ov' + id).hidden && /분석 중|여는 중/.test($('#ov' + id).textContent))) return;
+    const ov = $('#ov' + id);
+    if (!ready(id) || ov.dataset.busy || (!ov.hidden && /분석 중|여는 중|내려받는 중/.test(ov.textContent))) return;
     const r = R[id], p = st.p[id], v = r.vd;
     if (p.det) {
       if (p.play) {
@@ -416,5 +511,9 @@ const ro = new ResizeObserver(() => IDS.forEach(layout));
 IDS.forEach(id => ro.observe(R[id].st));
 refresh();
 requestAnimationFrame(loop);
+$('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
+// 로그인 상태(메일 링크로 돌아온 경우 포함). 연결 실패해도 영상 비교는 그대로 동작
+cloud.onAuth(u => { user = u; authUI(); }).then(() => cloud.currentUser()).then(u => { user = u; authUI(); }).catch(() => { $('#loginBtn').hidden = true; });
 // 다른 곳에서 쓰지 않지만 자동 확대 계산을 다시 쓸 때를 위해 내보냄
 export { findCrop };
