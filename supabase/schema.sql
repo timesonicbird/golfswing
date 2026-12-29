@@ -13,6 +13,9 @@ create table if not exists public.swings (
   created_at timestamptz not null default now()
 );
 alter table public.swings enable row level security;
+-- 프로젝트 생성 때 "새 표 자동 API 공개"를 끄므로, 로그인한 사람에게만 직접 연다(익명 anon은 접근 불가)
+revoke all on public.swings from anon;
+grant select, insert, update, delete on public.swings to authenticated;
 drop policy if exists "own swings" on public.swings;
 create policy "own swings" on public.swings
   for all using (auth.uid() = user_id) with check (auth.uid() = user_id);
