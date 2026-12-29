@@ -71,7 +71,13 @@ export async function compress(v, d, onP) {
 }
 async function record(v, cv, g, mime, bps, s0, s1, d, onP) {
   const [cx, cy, cw, ch] = d.crop;
-  const draw = () => { g.fillStyle = '#000'; g.fillRect(0, 0, cv.width, cv.height); g.drawImage(v, cx, cy, cw, ch, 0, 0, cv.width, cv.height); };
+  // 확대 범위가 영상 밖으로 나가면 영상 안쪽만 잘라 그린다(Safari는 범위 밖 원본 좌표를 받지 않음)
+  const W = v.videoWidth, H = v.videoHeight, kx = cv.width / cw, ky = cv.height / ch;
+  const x0 = Math.max(0, cx), y0 = Math.max(0, cy), x1 = Math.min(W, cx + cw), y1 = Math.min(H, cy + ch);
+  const draw = () => {
+    g.fillStyle = '#000'; g.fillRect(0, 0, cv.width, cv.height);
+    if (x1 > x0 && y1 > y0) g.drawImage(v, x0, y0, x1 - x0, y1 - y0, (x0 - cx) * kx, (y0 - cy) * ky, (x1 - x0) * kx, (y1 - y0) * ky);
+  };
   v.pause(); v.playbackRate = 1;
   await new Promise(r => { v.addEventListener('seeked', r, { once: true }); v.currentTime = s0; });
   const fps = Math.min(60, d.fps);

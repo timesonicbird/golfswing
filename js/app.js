@@ -379,6 +379,19 @@ async function loadFile(id, file, src) {
     showOv(id, `<div><b>${d.frames ? '스윙을 찾지 못했습니다' : '자동 분석을 못 했습니다'}</b><br><small>${esc(d.err || '손이 올라갔다 내려오는 동작이 뚜렷하지 않습니다.')}<br>"이 영상만 ▶"과 ◀ ▶로 임팩트 프레임을 찾은 뒤<br>더보기 → "여기가 임팩트"를 누르세요.</small><br><br><button class="big" data-a="ok" data-p="${id}">알겠습니다</button></div>`);
   }
 }
+// 열려 있는 영상을 그 자리에서 다시 분석(보정·그림은 유지)
+async function reanalyze(id) {
+  const d = D[id]; if (!d || !d.w) return;
+  if (d.rowId) { toast('올려 둔 영상은 이미 분석 결과가 함께 저장돼 있습니다'); return; }
+  const my = ++seq[id], stale = () => my !== seq[id];
+  st.playing = false; st.p[id].det = false;
+  const a = await runAnalysis(id, R[id].vd, stale);
+  if (!a || stale()) return;
+  Object.assign(d, a);
+  refresh();
+  showOv(id, d.keys ? `<div><b>다시 분석했습니다</b><br><small>임팩트 ${d.keys.imp.toFixed(2)}초 · 신뢰도 ${d.keys.conf}</small><br><br><button class="big" data-a="ok" data-p="${id}">확정</button></div>`
+    : `<div><b>스윙을 찾지 못했습니다</b><br><small>더보기 → "여기가 임팩트"로 직접 지정하세요</small><br><br><button class="big" data-a="ok" data-p="${id}">알겠습니다</button></div>`);
+}
 async function runAnalysis(id, v, stale) {
   const prog = (f, m) => !stale() && showOv(id, `<div><b>자세 분석 중 ${Math.round(f * 100)}%</b><div class="pg"><i style="width:${(f * 100).toFixed(0)}%"></i></div><small>${esc(m)}</small><br><br><button data-a="cancel" data-p="${id}">취소하고 직접 지정</button></div>`);
   prog(0, '분석 도구 준비 중(처음 한 번 약 10MB 내려받음)');
@@ -413,7 +426,7 @@ function act(a, id, b) {
     case 'here': p.imp = R[id].vd.currentTime; p.off = 0; p.det = false; p.play = false; st.t = 0; st.playing = false; toast(id + '의 임팩트를 지금 프레임으로 정했습니다'); break;
     case 'view': p.view = VIEWS[(VIEWS.indexOf(p.view) + 1) % VIEWS.length]; break;
     case 'mir': p.mir = !p.mir; break;
-    case 'redo': if (D[id] && D[id].fp) { const fp = D[id].fp; putAnalysis(fp, null).then(() => { const f = $('#file'); pending = id; toast('같은 영상을 다시 골라 주세요'); f.click(); }); } return;
+    case 'redo': reanalyze(id); return;
     case 'tool': st.tool = b.dataset.k; tmp = null; IDS.forEach(drawD); break;
     case 'undo': if (tmp) tmp = null; else st.dr[st.last].pop(); break;
     case 'clear': st.dr[id] = []; tmp = null; toast(id + ' 화면의 그림을 모두 지웠습니다'); break;
