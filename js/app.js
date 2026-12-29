@@ -1,0 +1,420 @@
+// 스윙 비교 — 화면·재생·그리기·수치
+import { analyze, estimateFps } from './pose.js';
+import { findCrop } from './detect.js';
+import { fingerprint, getAnalysis, putAnalysis, loadState, saveState } from './store.js';
+
+const NS = 'http://www.w3.org/2000/svg';
+const $ = s => document.querySelector(s);
+const IDS = ['A', 'B'];
+const VIEWS = ['측면', '정면', '비스듬히', '뒤쪽'];
+// 관절 순서: 코, 왼어깨, 오른어깨, 왼팔꿈치, 오른팔꿈치, 왼손목, 오른손목, 왼엉덩이, 오른엉덩이, 왼무릎, 오른무릎, 왼발목, 오른발목
+const BONES = [[1, 2], [1, 3], [3, 5], [2, 4], [4, 6], [1, 7], [2, 8], [7, 8], [7, 9], [9, 11], [8, 10], [10, 12]];
+
+const saved = loadState();
+const st = {
+  t: 0, playing: false, speed: 0.25, mode: 'impact', tool: 'view', pos: 'top', last: 'A',
+  skel: true, zoom: true, trace: false,
+  p: { A: blankPane(), B: blankPane() },
+  dr: { A: [], B: [] },
+  ...(saved.ui || {})
+};
+st.playing = false;
+function blankPane() { return { fp: null, off: 0, imp: null, det: false, play: false, mir: false, view: '측면' }; }
+const D = { A: null, B: null };
+const cancel = { A: false, B: false };
+let tmp = null, dragging = false, pending = 'A', T0 = -1.5, T1 = 1.2;
+const R = {};
+
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const ready = id => !!(D[id] && D[id].w);
+const fps = id => (D[id] && D[id].fps) || 30;
+const impOf = id => { const p = st.p[id]; if (p.imp != null) return p.imp; return D[id] && D[id].keys ? D[id].keys.imp : 0; };
+function rel(id) {
+  const d = D[id]; if (!d || !d.keys) return null;
+  const i = impOf(id), k = d.keys;
+  return { addr: k.addr - i, top: k.top - i, imp: 0, fin: k.fin - i };
+}
+function warp(t, a, b) {
+  const ka = [a.addr, a.top, 0, a.fin], kb = [b.addr, b.top, 0, b.fin];
+  if (t <= ka[0]) return t - ka[0] + kb[0];
+  for (let i = 1; i < 4; i++) if (t <= ka[i]) return kb[i - 1] + (t - ka[i - 1]) / (ka[i] - ka[i - 1]) * (kb[i] - kb[i - 1]);
+  return t - ka[3] + kb[3];
+}
+const slope = (t, a, b) => (warp(t + 0.01, a, b) - warp(t - 0.01, a, b)) / 0.02;
+const phaseOn = () => st.mode === 'phase' && rel('A') && rel('B');
+const relT = id => (id === 'B' && phaseOn() ? warp(st.t, rel('A'), rel('B')) : st.t);
+const target = id => impOf(id) + relT(id) + st.p[id].off;
+const fmt = t => Math.abs(t) < 0.004 ? '임팩트' : (t < 0 ? '임팩트 −' : '임팩트 +') + Math.abs(t).toFixed(2) + '초';
+
+const paneHTML = id => `<section class="pane">
+ <div class="stage" id="st${id}">
+  <div class="world" id="wd${id}">
+   <div class="flip" id="fl${id}"><video id="vd${id}" muted playsinline preload="auto"></video><svg class="skel" id="sk${id}"></svg></div>
+   <svg class="dr" id="dr${id}"></svg>
+  </div>
+  <div class="tag"><i class="dot" style="background:var(--${id.toLowerCase()})"></i><b>${id}</b><span id="nm${id}"></span></div>
+  <div class="solo" id="sb${id}" hidden>따로 재생 중</div>
+  <div class="clock" id="ck${id}"></div>
+  <div class="ov" id="ov${id}"></div>
+ </div>
+ <div class="pc">
+  <button data-a="solo" data-p="${id}" id="so${id}">이 영상만 ▶</button>
+  <button data-a="sync" data-p="${id}">⟲ 다시 맞춤</button>
+  <span class="grp" id="stp${id}" hidden><button data-a="sb" data-p="${id}" aria-label="이 영상 한 프레임 뒤로">◀</button><button data-a="sf" data-p="${id}" aria-label="이 영상 한 프레임 앞으로">▶</button></span>
+  <span class="grp"><button data-a="n-" data-p="${id}" aria-label="임팩트 한 프레임 앞당기기">−1</button><small id="of${id}"></small><button data-a="n+" data-p="${id}" aria-label="임팩트 한 프레임 늦추기">+1</button></span>
+  <button data-a="load" data-p="${id}">영상 고르기</button>
+  <button data-a="more" data-p="${id}" aria-expanded="false">⋯ 더보기</button>
+  <span class="grp more" id="mr${id}" hidden>
+   <button data-a="here" data-p="${id}">여기가 임팩트</button>
+   <button data-a="view" data-p="${id}" id="vb${id}"></button>
+   <button data-a="mir" data-p="${id}" id="mi${id}" aria-pressed="false">좌우 반전</button>
+   <button data-a="redo" data-p="${id}">다시 분석</button>
+  </span>
+ </div></section>`;
+
+function mk(tag, at, par) { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (par) par.appendChild(e); return e; }
+
+function build(id) {
+  const r = { st: $('#st' + id), wd: $('#wd' + id), fl: $('#fl' + id), vd: $('#vd' + id), sk: $('#sk' + id), dr: $('#dr' + id) };
+  const col = `var(--${id.toLowerCase()})`;
+  r.trace = mk('polyline', { stroke: col, opacity: 0.9 }, r.sk);
+  r.bones = BONES.map(() => mk('line', { stroke: col }, r.sk));
+  r.dots = Array.from({ length: 13 }, () => mk('circle', { fill: col }, r.sk));
+  r.dr.addEventListener('pointerdown', e => down(e, id));
+  r.dr.addEventListener('pointermove', e => move(e, id));
+  r.dr.addEventListener('pointerup', e => up(e, id));
+  R[id] = r;
+  const prev = saved.last && saved.last[id];
+  showOv(id, `<div><b>영상 ${id}</b><br><small>${prev ? '지난번: ' + esc(prev) + '<br>같은 영상을 고르면 작업이 복원됩니다' : '비교할 스윙 영상을 고르세요'}</small><br><br><button class="big" data-a="load" data-p="${id}">영상 고르기</button></div>`);
+}
+const showOv = (id, html) => { const o = $('#ov' + id); o.innerHTML = html; o.hidden = false; };
+const hideOv = id => { $('#ov' + id).hidden = true; };
+
+function layout(id) {
+  const r = R[id], d = D[id], p = st.p[id]; if (!d || !d.w) return;
+  const W = d.w, H = d.h, sw = r.st.clientWidth, sh = r.st.clientHeight;
+  const c = st.zoom && d.crop ? d.crop.slice() : [0, 0, W, H];
+  if (p.mir) c[0] = W - c[0] - c[2];
+  const s = Math.min(sw / c[2], sh / c[3]);
+  const ox = (sw - c[2] * s) / 2 - c[0] * s, oy = (sh - c[3] * s) / 2 - c[1] * s;
+  r.L = { s, ox, oy };
+  Object.assign(r.wd.style, { width: W + 'px', height: H + 'px', transform: `translate(${ox}px,${oy}px) scale(${s})` });
+  r.wd.style.setProperty('--lw', (2.5 / s) + 'px');
+  r.wd.style.setProperty('--jr', (3.2 / s) + 'px');
+  r.fl.style.transform = p.mir ? 'scaleX(-1)' : '';
+  r.sk.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  r.dr.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  drawD(id);
+}
+
+function overlay(id) {
+  const r = R[id], d = D[id];
+  if (!d || !d.w) { r.sk.style.display = 'none'; $('#ck' + id).textContent = ''; return; }
+  const t = r.vd.currentTime || 0;
+  $('#ck' + id).textContent = fmt(t - impOf(id));
+  if (!st.skel || !d.frames) { r.sk.style.display = 'none'; return; }
+  let n = Math.max(0, Math.min(d.frames.length - 1, Math.floor(t * d.fps)));
+  let f = d.frames[n];
+  for (let k = 1; !f && k <= 8; k++) f = d.frames[n - k] || d.frames[n + k];
+  if (!f) { r.sk.style.display = 'none'; return; }
+  r.sk.style.display = '';
+  const X = q => q[0] * d.w, Y = q => q[1] * d.h;
+  BONES.forEach(([a, b], i) => { const e = r.bones[i]; e.setAttribute('x1', X(f[a])); e.setAttribute('y1', Y(f[a])); e.setAttribute('x2', X(f[b])); e.setAttribute('y2', Y(f[b])); });
+  f.forEach((q, i) => { r.dots[i].setAttribute('cx', X(q)); r.dots[i].setAttribute('cy', Y(q)); r.dots[i].style.display = i === 0 ? 'none' : ''; });
+  if (st.trace && d.keys) {
+    const a = Math.floor(d.keys.addr * d.fps), pts = [];
+    for (let i = a; i <= n; i++) { const g = d.frames[i]; if (g) pts.push(((g[5][0] + g[6][0]) / 2 * d.w).toFixed(0) + ',' + ((g[5][1] + g[6][1]) / 2 * d.h).toFixed(0)); }
+    r.trace.setAttribute('points', pts.join(' ')); r.trace.style.display = '';
+  } else r.trace.style.display = 'none';
+}
+
+function range() {
+  const L = IDS.filter(ready).map(id => { const i = impOf(id); return { lo: -i, hi: (D[id].dur || i + 1) - i - 0.05 }; });
+  if (L.length) { T0 = Math.max(-1.6, ...L.map(x => x.lo)); T1 = Math.min(1.3, ...L.map(x => x.hi)); }
+  if (T1 <= T0) T1 = T0 + 0.1;
+  const sc = $('#scrub'); sc.min = T0; sc.max = T1;
+  st.t = Math.max(T0, Math.min(T1, st.t));
+  const pc = v => Math.max(0, Math.min(100, (v - T0) / (T1 - T0) * 100)).toFixed(2) + '%';
+  $('#impLine').style.left = pc(0);
+  const a = rel('A'), b = rel('B'), h = [];
+  for (const n of ['addr', 'top', 'imp', 'fin']) {
+    if (a) h.push(`<i class="mk a" style="left:${pc(a[n] - st.p.A.off)}"></i>`);
+    if (b) { const tb = phaseOn() ? warp(b[n], b, a) : b[n]; h.push(`<i class="mk b" style="left:${pc(tb - st.p.B.off)}"></i>`); }
+  }
+  $('#marks').innerHTML = h.join('');
+}
+
+function ui() {
+  IDS.forEach(id => {
+    const p = st.p[id], d = D[id];
+    const nm = d ? d.name.replace(/\.[^.]+$/, '') : '';
+    $('#nm' + id).textContent = d ? (nm.length > 14 ? '…' + nm.slice(-12) : nm) + ' · ' + p.view : '';
+    $('#vb' + id).textContent = '각도: ' + p.view;
+    $('#sb' + id).hidden = !p.det; $('#stp' + id).hidden = !p.det;
+    $('#mi' + id).setAttribute('aria-pressed', p.mir);
+    const f = Math.round(p.off * fps(id)); $('#of' + id).textContent = '보정 ' + (f > 0 ? '+' : '') + f;
+    document.querySelectorAll(`.pc [data-p=${id}]`).forEach(b => { if (!['load', 'more'].includes(b.dataset.a)) b.disabled = !ready(id); });
+  });
+  $('#playBtn').textContent = st.playing ? '❚❚ 멈춤' : '▶ 함께 재생';
+  $('#mImpact').setAttribute('aria-pressed', st.mode === 'impact');
+  $('#mPhase').setAttribute('aria-pressed', st.mode === 'phase');
+  document.querySelectorAll('#tools [data-a=tool]').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === st.tool));
+  document.querySelectorAll('#posChips button').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === st.pos));
+  $('#app').classList.toggle('drawing', st.tool !== 'view');
+  $('#toolHint').textContent = {
+    view: '보기 모드: 화면을 눌러도 그려지지 않습니다.', line: '선: 영상 위에서 끌어서 긋습니다.',
+    angle: '각도: 세 점을 차례로 누릅니다. 두 번째 점이 꼭짓점입니다.', circle: '원: 가운데를 누르고 끌어서 크기를 정합니다.',
+    base: '기준선: 끌어서 긋습니다. 재생 내내 그 자리에 남아 머리·엉덩이가 얼마나 움직이는지 봅니다.',
+    erase: '지우개: 지울 선·원·각도를 누릅니다. A·B 어느 화면이든 됩니다.'
+  }[st.tool];
+  $('#oSkel').checked = st.skel; $('#oZoom').checked = st.zoom; $('#oTrace').checked = st.trace;
+  $('#speed').value = String(st.speed);
+}
+
+const ang = (a, v, b) => { const x1 = a[0] - v[0], y1 = a[1] - v[1], x2 = b[0] - v[0], y2 = b[1] - v[1]; const c = (x1 * x2 + y1 * y2) / ((Math.hypot(x1, y1) * Math.hypot(x2, y2)) || 1); return Math.acos(Math.max(-1, Math.min(1, c))) * 180 / Math.PI; };
+function metrics() {
+  const box = $('#metrics'), A = st.p.A, B = st.p.B;
+  const msg = t => { box.textContent = ''; const w = document.createElement('div'); w.className = 'warn'; w.textContent = t; box.appendChild(w); };
+  if (!ready('A') || !ready('B')) return msg('두 영상을 모두 고르면 자세별 수치를 비교합니다.');
+  if (A.view !== B.view) return msg(`A는 ${A.view}, B는 ${B.view} 영상이라 수치를 비교하지 않습니다. 각도가 맞다면 더보기 → 각도로 바꿔 주세요.`);
+  const val = id => {
+    const d = D[id]; if (!d.frames || !d.keys) return null;
+    const P = k => { const i = Math.floor((d.keys[k] - (k === 'imp' ? d.keys.imp - impOf(id) : 0)) * d.fps); let f = d.frames[i]; for (let j = 1; !f && j < 6; j++) f = d.frames[i - j] || d.frames[i + j]; return f && f.map(q => [q[0] * d.w, q[1] * d.h]); };
+    const f = P(st.pos), f0 = P('addr'); if (!f || !f0) return null;
+    const mid = (g, a, b) => [(g[a][0] + g[b][0]) / 2, (g[a][1] + g[b][1]) / 2];
+    const body = mid(f0, 11, 12)[1] - f0[0][1], cm = 165 / body;
+    const sh = mid(f, 1, 2), hp = mid(f, 7, 8);
+    return [Math.atan2(Math.abs(sh[0] - hp[0]), hp[1] - sh[1]) * 180 / Math.PI, (f[0][0] - f0[0][0]) * cm, (hp[0] - mid(f0, 7, 8)[0]) * cm, ang(f[1], f[3], f[5]), ang(f[7], f[9], f[11])];
+  };
+  const a = val('A'), b = val('B');
+  if (!a || !b) return msg('자동 분석이 안 된 영상이 있어 수치를 비교하지 않습니다.');
+  const names = [['척추 기울기', '°', 6], ['머리 좌우 이동', 'cm', 4], ['골반 좌우 이동', 'cm', 4], ['왼팔 팔꿈치', '°', 15], ['왼무릎', '°', 12]];
+  box.innerHTML = '<table><thead><tr><th>항목</th><th>A</th><th>B</th><th>B−A</th></tr></thead><tbody>' + names.map(([n, u, th], i) => { const d = b[i] - a[i]; return `<tr><td>${n}</td><td>${a[i].toFixed(1)}${u}</td><td>${b[i].toFixed(1)}${u}</td><td class="${Math.abs(d) > th ? 'hi' : ''}">${d > 0 ? '+' : ''}${d.toFixed(1)}${u}</td></tr>`; }).join('') + '</tbody></table>';
+}
+
+// ---- 그리기
+const pt = (e, id) => { const r = R[id], b = r.st.getBoundingClientRect(); return [(e.clientX - b.left - r.L.ox) / r.L.s, (e.clientY - b.top - r.L.oy) / r.L.s]; };
+function down(e, id) {
+  if (st.tool === 'view' || !R[id].L) return;
+  e.preventDefault(); st.last = id; const q = pt(e, id);
+  if (st.tool === 'erase') {
+    const seg = (p, a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], l = dx * dx + dy * dy || 1, u = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / l)); return Math.hypot(p[0] - a[0] - u * dx, p[1] - a[1] - u * dy); };
+    const dist = it => it.k === 'circle' ? Math.abs(Math.hypot(q[0] - it.p[0][0], q[1] - it.p[0][1]) - Math.hypot(it.p[1][0] - it.p[0][0], it.p[1][1] - it.p[0][1]))
+      : it.k === 'angle' ? Math.min(seg(q, it.p[0], it.p[1]), seg(q, it.p[1], it.p[2])) : seg(q, it.p[0], it.p[1]);
+    let bi = -1, bd = 18 / R[id].L.s;
+    st.dr[id].forEach((it, i) => { const d = dist(it); if (d < bd) { bd = d; bi = i; } });
+    if (bi >= 0) { st.dr[id].splice(bi, 1); drawD(id); persist(); }
+    return;
+  }
+  if (st.tool === 'angle') {
+    if (!tmp || tmp.id !== id || tmp.k !== 'angle') tmp = { id, k: 'angle', p: [q] }; else tmp.p.push(q);
+    if (tmp.p.length === 3) { st.dr[id].push({ k: 'angle', p: tmp.p }); tmp = null; persist(); }
+    drawD(id); return;
+  }
+  tmp = { id, k: st.tool, p: [q, q] }; dragging = true;
+  try { R[id].dr.setPointerCapture(e.pointerId); } catch { /* 일부 브라우저 */ }
+  drawD(id);
+}
+function move(e, id) {
+  if (!tmp || tmp.id !== id) return; const q = pt(e, id);
+  if (tmp.k === 'angle') { tmp.h = q; drawD(id); return; }
+  if (dragging) { tmp.p[1] = q; drawD(id); }
+}
+function up(e, id) {
+  if (!tmp || tmp.id !== id || tmp.k === 'angle') return;
+  dragging = false; const [a, b] = tmp.p;
+  if (Math.hypot(a[0] - b[0], a[1] - b[1]) * R[id].L.s > 6) { st.dr[id].push({ k: tmp.k, p: [a, b] }); persist(); }
+  tmp = null; drawD(id);
+}
+function drawD(id) {
+  const r = R[id]; if (!r || !r.L) return;
+  const g = r.dr; g.textContent = '';
+  const d = D[id], s = r.L.s;
+  if (!st.zoom && d && d.crop) { const c = d.crop.slice(); if (st.p[id].mir) c[0] = d.w - c[0] - c[2]; mk('rect', { x: c[0], y: c[1], width: c[2], height: c[3], fill: 'none', stroke: '#fff', 'stroke-dasharray': `${6 / s} ${4 / s}`, 'stroke-width': 2 / s }, g); }
+  const items = st.dr[id].slice(); if (tmp && tmp.id === id) items.push(tmp);
+  const ln = (a, b, col, dash) => mk('line', { x1: a[0], y1: a[1], x2: b[0], y2: b[1], stroke: col, 'stroke-dasharray': dash ? `${8 / s} ${6 / s}` : '' }, g);
+  for (const it of items) {
+    const p = it.p;
+    if (it.k === 'line') ln(p[0], p[1], '#ff5a36');
+    else if (it.k === 'base') ln(p[0], p[1], '#ffffff', 1);
+    else if (it.k === 'circle') mk('circle', { class: 'o', cx: p[0][0], cy: p[0][1], r: Math.hypot(p[1][0] - p[0][0], p[1][1] - p[0][1]), stroke: '#ffd23f' }, g);
+    else if (it.k === 'angle') {
+      const q = p.slice(); if (it.h && q.length < 3) q.push(it.h);
+      for (let i = 1; i < q.length; i++) ln(q[i - 1], q[i], '#ff5a36');
+      q.forEach(o => mk('circle', { cx: o[0], cy: o[1], r: 4 / s, fill: '#ff5a36' }, g));
+      if (q.length === 3) { const t = mk('text', { x: q[1][0] + 8 / s, y: q[1][1] - 8 / s, fill: '#fff', 'font-size': 16 / s, 'font-weight': 700, stroke: '#000', 'stroke-width': 3 / s, 'paint-order': 'stroke' }, g); t.textContent = ang(q[0], q[1], q[2]).toFixed(0) + '°'; }
+    }
+  }
+}
+
+function toast(m) { const t = $('#toast'); t.textContent = m; t.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => { t.hidden = true; }, 2800); }
+
+// ---- 저장 (영상 식별값별 보정·각도·그림 + 화면 설정)
+function persist() {
+  const panes = saved.panes || {};
+  IDS.forEach(id => { const p = st.p[id]; if (p.fp) panes[p.fp] = { off: p.off, imp: p.imp, view: p.view, mir: p.mir, dr: st.dr[id] }; });
+  const keys = Object.keys(panes); if (keys.length > 60) keys.slice(0, keys.length - 60).forEach(k => delete panes[k]);
+  saved.panes = panes;
+  saved.last = { A: D.A && D.A.name, B: D.B && D.B.name };
+  saved.ui = { mode: st.mode, speed: st.speed, skel: st.skel, zoom: st.zoom, trace: st.trace, pos: st.pos };
+  saveState(saved);
+}
+
+// ---- 영상 불러오기와 분석
+const seq = { A: 0, B: 0 };
+async function loadFile(id, file) {
+  const v = R[id].vd, my = ++seq[id];
+  const stale = () => my !== seq[id]; // 그사이 다른 영상을 골랐으면 이 작업은 버림
+  cancel[id] = false;
+  if (D[id] && D[id].url) URL.revokeObjectURL(D[id].url);
+  const d = { name: file.name, url: URL.createObjectURL(file) };
+  D[id] = d;
+  Object.assign(st.p[id], blankPane()); st.dr[id] = [];
+  showOv(id, '<div><b>영상 여는 중…</b></div>');
+  v.src = d.url;
+  try {
+    await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('열 수 없는 형식')); setTimeout(() => rej(new Error('시간 초과')), 15000); });
+    if (!v.videoWidth) throw new Error('화면 크기를 알 수 없음');
+  } catch (e) {
+    D[id] = null; ui();
+    showOv(id, `<div><b>이 영상을 열 수 없습니다</b><br><small>${esc(e.message)}<br>아이폰 HEVC 영상은 일부 기기에서 안 열립니다.<br>아이폰 설정 → 카메라 → 포맷 → 호환성 우선으로 찍어 주세요.</small><br><br><button class="big" data-a="load" data-p="${id}">다른 영상 고르기</button></div>`);
+    return;
+  }
+  d.dur = v.duration; d.fp = fingerprint(file, v.duration); st.p[id].fp = d.fp;
+  let a = await getAnalysis(d.fp);
+  if (stale()) return;
+  if (!a) a = await runAnalysis(id, v, stale);
+  if (!a || stale()) return;
+  Object.assign(d, a);
+  const old = saved.panes && saved.panes[d.fp];
+  if (old) { Object.assign(st.p[id], { off: old.off || 0, imp: old.imp ?? null, view: old.view || '측면', mir: !!old.mir }); st.dr[id] = old.dr || []; }
+  st.t = 0; st.playing = false;
+  refresh(); persist();
+  if (d.keys) {
+    const k = d.keys;
+    showOv(id, `<div><b>임팩트를 찾았습니다</b><br><small>${k.imp.toFixed(2)}초 · 신뢰도 ${k.conf}${k.swings > 1 ? ` · 스윙 후보 ${k.swings}개 중 가장 뚜렷한 것` : ''}<br>틀리면 −1/+1 또는 더보기 → 여기가 임팩트로 고치세요${old ? '<br>지난번 작업(보정·그림)을 복원했습니다' : ''}</small><br><br><button class="big" data-a="ok" data-p="${id}">확정</button></div>`);
+  } else {
+    showOv(id, `<div><b>${d.frames ? '스윙을 찾지 못했습니다' : '자동 분석을 못 했습니다'}</b><br><small>${esc(d.err || '손이 올라갔다 내려오는 동작이 뚜렷하지 않습니다.')}<br>"이 영상만 ▶"과 ◀ ▶로 임팩트 프레임을 찾은 뒤<br>더보기 → "여기가 임팩트"를 누르세요.</small><br><br><button class="big" data-a="ok" data-p="${id}">알겠습니다</button></div>`);
+  }
+}
+async function runAnalysis(id, v, stale) {
+  const prog = (f, m) => !stale() && showOv(id, `<div><b>자세 분석 중 ${Math.round(f * 100)}%</b><div class="pg"><i style="width:${(f * 100).toFixed(0)}%"></i></div><small>${esc(m)}</small><br><br><button data-a="cancel" data-p="${id}">취소하고 직접 지정</button></div>`);
+  prog(0, '분석 도구 준비 중(처음 한 번 약 10MB 내려받음)');
+  let f = 30;
+  try { f = await estimateFps(v); } catch { /* 30 가정 */ }
+  try {
+    const a = await analyze(v, f, prog, () => cancel[id] || stale());
+    if (stale()) return null;
+    await putAnalysis(st.p[id].fp, a);
+    return a;
+  } catch (e) {
+    if (stale()) return null;
+    const W = v.videoWidth, H = v.videoHeight;
+    return { fps: f, w: W, h: H, n: Math.floor(v.duration * f), frames: null, keys: null, crop: [0, 0, W, H], err: e.message };
+  }
+}
+
+function act(a, id, b) {
+  const p = id ? st.p[id] : null;
+  switch (a) {
+    case 'play': st.playing = !st.playing; if (st.playing && st.t >= T1 - 0.01) st.t = T0; break;
+    case 'back': st.playing = false; st.t = Math.max(T0, st.t - 1 / fps('A')); break;
+    case 'fwd': st.playing = false; st.t = Math.min(T1, st.t + 1 / fps('A')); break;
+    case 'mode': st.mode = b.dataset.k; if (st.mode === 'phase' && !(rel('A') && rel('B'))) toast('두 영상 모두 자동 분석이 돼야 구간 맞춤이 됩니다'); break;
+    case 'jump': { st.playing = false; const r = rel('A') || rel('B'); if (r) st.t = r[b.dataset.k] - (rel('A') ? st.p.A.off : st.p.B.off); else toast('자동 분석된 영상이 없습니다'); break; }
+    case 'solo': if (!p.det) { p.det = true; p.play = true; } else p.play = !p.play; break;
+    case 'sync': p.det = false; p.play = false; break;
+    case 'sb': p.play = false; R[id].vd.currentTime = Math.max(0, R[id].vd.currentTime - 1 / fps(id)); return;
+    case 'sf': p.play = false; R[id].vd.currentTime = R[id].vd.currentTime + 1 / fps(id); return;
+    case 'n-': p.off -= 1 / fps(id); break;
+    case 'n+': p.off += 1 / fps(id); break;
+    case 'here': p.imp = R[id].vd.currentTime; p.off = 0; p.det = false; p.play = false; st.t = 0; st.playing = false; toast(id + '의 임팩트를 지금 프레임으로 정했습니다'); break;
+    case 'view': p.view = VIEWS[(VIEWS.indexOf(p.view) + 1) % VIEWS.length]; break;
+    case 'mir': p.mir = !p.mir; break;
+    case 'redo': if (D[id] && D[id].fp) { const fp = D[id].fp; putAnalysis(fp, null).then(() => { const f = $('#file'); pending = id; toast('같은 영상을 다시 골라 주세요'); f.click(); }); } return;
+    case 'tool': st.tool = b.dataset.k; tmp = null; IDS.forEach(drawD); break;
+    case 'undo': if (tmp) tmp = null; else st.dr[st.last].pop(); break;
+    case 'clear': st.dr[id] = []; tmp = null; toast(id + ' 화면의 그림을 모두 지웠습니다'); break;
+    case 'copy': {
+      const o = st.last === 'A' ? 'B' : 'A', da = D[st.last], db = D[o];
+      if (!da || !db) { toast('두 영상을 모두 골라야 복사할 수 있습니다'); return; }
+      const ca = st.zoom ? da.crop : [0, 0, da.w, da.h], cb = st.zoom ? db.crop : [0, 0, db.w, db.h], sx = cb[2] / ca[2];
+      const tr = q => [(q[0] - ca[0]) * sx + cb[0], (q[1] - ca[1]) * sx + cb[1]];
+      st.dr[o] = st.dr[o].concat(st.dr[st.last].map(it => ({ k: it.k, p: it.p.map(tr) })));
+      toast(st.last + '의 그림을 ' + o + '의 같은 화면 위치로 복사했습니다'); break;
+    }
+    case 'pos': st.pos = b.dataset.k; break;
+    case 'more': { const m = $('#mr' + id); m.hidden = !m.hidden; b.setAttribute('aria-expanded', !m.hidden); return; }
+    case 'load': pending = id; $('#file').click(); return;
+    case 'cancel': cancel[id] = true; return;
+    case 'ok': hideOv(id); return;
+  }
+  refresh(); persist();
+}
+
+const lastSeek = { A: -1, B: -1 };
+function sync(force) {
+  IDS.forEach(id => {
+    // 영상 여는 중·분석 중에는 건드리지 않음
+    if (!ready(id) || (!$('#ov' + id).hidden && /분석 중|여는 중/.test($('#ov' + id).textContent))) return;
+    const r = R[id], p = st.p[id], v = r.vd;
+    if (p.det) {
+      if (p.play) {
+        if (v.paused) { v.playbackRate = st.speed; v.play().catch(() => {}); }
+        const k = rel(id);
+        if (k && v.currentTime > impOf(id) + k.fin + 0.6) v.currentTime = Math.max(0, impOf(id) + k.addr - 0.4);
+        if (!k && v.ended) v.currentTime = 0;
+      } else if (!v.paused) v.pause();
+      return;
+    }
+    const tg = Math.max(0, Math.min((v.duration || 99) - 0.02, target(id)));
+    if (st.playing) {
+      let pr = st.speed;
+      if (id === 'B' && phaseOn()) pr = st.speed * Math.max(0.25, Math.min(4, slope(st.t, rel('A'), rel('B'))));
+      pr = Math.max(0.0625, Math.min(4, pr));
+      if (Math.abs(v.playbackRate - pr) > 0.01) v.playbackRate = pr;
+      if (v.paused) v.play().catch(() => {});
+      if (Math.abs(v.currentTime - tg) > 0.08) v.currentTime = tg;
+    } else {
+      if (!v.paused) v.pause();
+      // 이동 중에 새 요청이 오면 마지막 것만 반영(폰에서 이동이 느릴 때 쌓이지 않게)
+      if ((force || Math.abs(lastSeek[id] - tg) > 0.001) && !v.seeking) { if (Math.abs(v.currentTime - tg) > 0.004) v.currentTime = tg; lastSeek[id] = tg; }
+    }
+  });
+}
+function refresh() { IDS.forEach(layout); range(); ui(); metrics(); sync(true); }
+
+let last = 0;
+function loop(ts) {
+  const dt = last ? Math.min(0.05, (ts - last) / 1000) : 0; last = ts;
+  if (st.playing) { st.t += dt * st.speed; if (st.t > T1) st.t = T0; }
+  sync(false);
+  IDS.forEach(overlay);
+  IDS.forEach(id => { $('#so' + id).textContent = st.p[id].det && st.p[id].play ? '❚❚ 멈춤' : '이 영상만 ▶'; });
+  if (document.activeElement !== $('#scrub') || st.playing) $('#scrub').value = st.t;
+  $('#time').textContent = fmt(st.t);
+  requestAnimationFrame(loop);
+}
+
+document.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (b && !b.disabled) act(b.dataset.a, b.dataset.p, b); });
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input,select,textarea,button')) return;
+  if (e.key === ' ') { e.preventDefault(); act('play'); }
+  if (e.key === 'ArrowLeft') act('back');
+  if (e.key === 'ArrowRight') act('fwd');
+});
+$('#scrub').addEventListener('input', e => { st.playing = false; st.t = +e.target.value; ui(); });
+$('#speed').addEventListener('change', e => { st.speed = +e.target.value; persist(); });
+$('#oSkel').addEventListener('change', e => { st.skel = e.target.checked; persist(); });
+$('#oZoom').addEventListener('change', e => { st.zoom = e.target.checked; IDS.forEach(layout); persist(); });
+$('#oTrace').addEventListener('change', e => { st.trace = e.target.checked; persist(); });
+$('#file').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) loadFile(pending, f); });
+
+$('#panes').innerHTML = IDS.map(paneHTML).join('');
+IDS.forEach(build);
+const ro = new ResizeObserver(() => IDS.forEach(layout));
+IDS.forEach(id => ro.observe(R[id].st));
+refresh();
+requestAnimationFrame(loop);
+// 다른 곳에서 쓰지 않지만 자동 확대 계산을 다시 쓸 때를 위해 내보냄
+export { findCrop };
