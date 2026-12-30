@@ -1,6 +1,7 @@
 // 스윙 비교 — 화면·재생·그리기·수치
 import { analyze, estimateFps } from './pose.js';
 import { findCrop, findKeys } from './detect.js';
+import { findPlane } from './plane.js';
 import { fingerprint, getAnalysis, putAnalysis, loadState, saveState } from './store.js';
 import * as cloud from './cloud.js';
 
@@ -14,7 +15,7 @@ const BONES = [[1, 2], [1, 3], [3, 5], [2, 4], [4, 6], [1, 7], [2, 8], [7, 8], [
 const saved = loadState();
 const st = {
   t: 0, playing: false, speed: 0.25, mode: 'impact', tool: 'view', pos: 'top', last: 'A',
-  skel: true, zoom: true, trace: false,
+  skel: true, zoom: true, trace: false, plane: true,
   p: { A: blankPane(), B: blankPane() },
   dr: { A: [], B: [] },
   ...(saved.ui || {})
@@ -53,7 +54,7 @@ const fmt = t => Math.abs(t) < 0.004 ? '임팩트' : (t < 0 ? '임팩트 −' : 
 const paneHTML = id => `<section class="pane">
  <div class="stage" id="st${id}">
   <div class="world" id="wd${id}">
-   <div class="flip" id="fl${id}"><video id="vd${id}" muted playsinline preload="auto"></video><svg class="skel" id="sk${id}"></svg></div>
+   <div class="flip" id="fl${id}"><video id="vd${id}" muted playsinline preload="auto"></video><svg class="skel" id="sk${id}"></svg><svg class="pl" id="pl${id}"></svg></div>
    <svg class="dr" id="dr${id}"></svg>
   </div>
   <div class="tag"><i class="dot" style="background:var(--${id.toLowerCase()})"></i><b>${id}</b><span id="nm${id}"></span></div>
@@ -81,11 +82,12 @@ const paneHTML = id => `<section class="pane">
 function mk(tag, at, par) { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (par) par.appendChild(e); return e; }
 
 function build(id) {
-  const r = { st: $('#st' + id), wd: $('#wd' + id), fl: $('#fl' + id), vd: $('#vd' + id), sk: $('#sk' + id), dr: $('#dr' + id) };
+  const r = { st: $('#st' + id), wd: $('#wd' + id), fl: $('#fl' + id), vd: $('#vd' + id), sk: $('#sk' + id), dr: $('#dr' + id), pl: $('#pl' + id) };
   const col = `var(--${id.toLowerCase()})`;
   r.trace = mk('polyline', { stroke: col, opacity: 0.9 }, r.sk);
   r.bones = BONES.map(() => mk('line', { stroke: col }, r.sk));
   r.dots = Array.from({ length: 13 }, () => mk('circle', { fill: col }, r.sk));
+  r.plL = mk('line', { stroke: '#ff5a36' }, r.pl);
   r.dr.addEventListener('pointerdown', e => down(e, id));
   r.dr.addEventListener('pointermove', e => move(e, id));
   r.dr.addEventListener('pointerup', e => up(e, id));
@@ -114,7 +116,26 @@ function layout(id) {
   r.fl.style.transform = p.mir ? 'scaleX(-1)' : '';
   r.sk.setAttribute('viewBox', `0 0 ${W} ${H}`);
   r.dr.setAttribute('viewBox', `0 0 ${W} ${H}`);
-  drawD(id);
+  r.pl.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  drawD(id); drawPlane(id);
+}
+
+// ---- 기준선: 어드레스 때 샤프트를 따라 몸을 지나 머리 위까지(영상 기준 고정, 좌우 반전도 함께)
+function drawPlane(id) {
+  const r = R[id], d = D[id], pl = d && d.plane;
+  r.pl.style.display = st.plane && pl ? '' : 'none';
+  if (!pl) return;
+  const [a, b] = pl.p;
+  r.plL.setAttribute('x1', a[0]); r.plL.setAttribute('y1', a[1]); r.plL.setAttribute('x2', b[0]); r.plL.setAttribute('y2', b[1]);
+}
+async function planeFor(id, d, stale) {
+  d.plane = null; drawPlane(id);
+  if (!d.keys || !d.frames) return;
+  try {
+    const p = await findPlane(d.url, d);
+    if (stale() || D[id] !== d) return;
+    d.plane = p; drawPlane(id);
+  } catch { /* 못 찾으면 선 없이 */ }
 }
 
 function overlay(id) {
@@ -183,7 +204,7 @@ function ui() {
     base: '기준선: 끌어서 긋습니다. 재생 내내 그 자리에 남아 머리·엉덩이가 얼마나 움직이는지 봅니다.',
     erase: '지우개: 지울 선·원·각도를 누릅니다. A·B 어느 화면이든 됩니다.'
   }[st.tool];
-  $('#oSkel').checked = st.skel; $('#oZoom').checked = st.zoom; $('#oTrace').checked = st.trace;
+  $('#oSkel').checked = st.skel; $('#oZoom').checked = st.zoom; $('#oTrace').checked = st.trace; $('#oPlane').checked = st.plane;
   $('#speed').value = String(st.speed);
 }
 
@@ -341,7 +362,7 @@ function persist() {
   const keys = Object.keys(panes); if (keys.length > 60) keys.slice(0, keys.length - 60).forEach(k => delete panes[k]);
   saved.panes = panes;
   saved.last = { A: D.A && D.A.name, B: D.B && D.B.name };
-  saved.ui = { mode: st.mode, speed: st.speed, skel: st.skel, zoom: st.zoom, trace: st.trace, pos: st.pos };
+  saved.ui = { mode: st.mode, speed: st.speed, skel: st.skel, zoom: st.zoom, trace: st.trace, plane: st.plane, pos: st.pos };
   saveState(saved);
   // 올려 둔 영상이면 보정·그림을 클라우드에도 저장(잠시 모았다가 한 번에)
   IDS.forEach(id => {
@@ -458,6 +479,7 @@ async function loadFile(id, file, src) {
   if (old) { Object.assign(st.p[id], { off: old.off || 0, imp: old.imp ?? null, view: old.view || '측면', mir: !!old.mir }); st.dr[id] = old.dr || []; }
   st.t = -99; st.playing = false; // 타임라인 맨 앞(어드레스)에서 시작
   refresh(); persist();
+  planeFor(id, d, stale);
   if (d.keys) {
     const k = d.keys;
     showOv(id, `<div><b>임팩트를 찾았습니다</b><br><small>${k.imp.toFixed(2)}초 · 신뢰도 ${k.conf}${k.swings > 1 ? ` · 스윙 후보 ${k.swings}개 중 가장 뚜렷한 것` : ''}<br>틀리면 −1/+1 또는 더보기 → 여기가 임팩트로 고치세요${old ? '<br>지난번 작업(보정·그림)을 복원했습니다' : ''}</small><br><br><button class="big" data-a="ok" data-p="${id}">확정</button></div>`);
@@ -476,6 +498,7 @@ async function reanalyze(id) {
   Object.assign(d, a);
   R[id].u = null;
   refresh();
+  planeFor(id, d, stale);
   showOv(id, d.keys ? `<div><b>다시 분석했습니다</b><br><small>임팩트 ${d.keys.imp.toFixed(2)}초 · 신뢰도 ${d.keys.conf}</small><br><br><button class="big" data-a="ok" data-p="${id}">확정</button></div>`
     : `<div><b>스윙을 찾지 못했습니다</b><br><small>더보기 → "여기가 임팩트"로 직접 지정하세요</small><br><br><button class="big" data-a="ok" data-p="${id}">알겠습니다</button></div>`);
 }
@@ -608,6 +631,7 @@ $('#speed').addEventListener('change', e => { st.speed = +e.target.value; persis
 $('#oSkel').addEventListener('change', e => { st.skel = e.target.checked; persist(); });
 $('#oZoom').addEventListener('change', e => { st.zoom = e.target.checked; IDS.forEach(id => { R[id].u = null; layout(id); }); persist(); });
 $('#oTrace').addEventListener('change', e => { st.trace = e.target.checked; persist(); });
+$('#oPlane').addEventListener('change', e => { st.plane = e.target.checked; IDS.forEach(drawPlane); persist(); });
 $('#file').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) loadFile(pending, f); });
 
 $('#panes').innerHTML = IDS.map(paneHTML).join('');

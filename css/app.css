@@ -19,6 +19,7 @@ main{max-width:1240px;margin:auto;padding:0 10px 48px}
 .skel line{stroke-width:var(--lw);stroke-linecap:round}
 .skel circle{r:var(--jr)}
 .skel polyline{stroke-width:var(--lw);fill:none}
+.pl line{stroke-width:var(--lw);stroke-linecap:round}
 svg.dr{pointer-events:none}
 .drawing svg.dr{pointer-events:auto;touch-action:none;cursor:crosshair}
 .dr line,.dr circle.o{stroke-width:var(--lw);fill:none;stroke-linecap:round}
