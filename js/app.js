@@ -43,7 +43,10 @@ function warp(t, a, b) {
 }
 const slope = (t, a, b) => (warp(t + 0.01, a, b) - warp(t - 0.01, a, b)) / 0.02;
 const phaseOn = () => st.mode === 'phase' && rel('A') && rel('B');
-const relT = id => (id === 'B' && phaseOn() ? warp(st.t, rel('A'), rel('B')) : st.t);
+// 어드레스 맞춤: B를 통째로 밀어서 두 영상의 어드레스를 같은 순간에 둠(재생 속도는 그대로)
+const addrOn = () => st.mode === 'addr' && rel('A') && rel('B');
+const shiftB = () => (addrOn() ? rel('B').addr - rel('A').addr : 0);
+const relT = id => (id === 'B' ? (phaseOn() ? warp(st.t, rel('A'), rel('B')) : st.t + shiftB()) : st.t);
 const target = id => impOf(id) + relT(id) + st.p[id].off;
 const fmt = t => Math.abs(t) < 0.004 ? '임팩트' : (t < 0 ? '임팩트 −' : '임팩트 +') + Math.abs(t).toFixed(2) + '초';
 
@@ -136,7 +139,7 @@ function overlay(id) {
 }
 
 function range() {
-  const L = IDS.filter(ready).map(id => { const i = impOf(id); return { lo: -i, hi: (D[id].dur || i + 1) - i - 0.05 }; });
+  const L = IDS.filter(ready).map(id => { const i = impOf(id), sh = id === 'B' ? shiftB() : 0; return { lo: -i - sh, hi: (D[id].dur || i + 1) - i - 0.05 - sh }; });
   if (L.length) { T0 = Math.max(-1.6, ...L.map(x => x.lo)); T1 = Math.min(1.3, ...L.map(x => x.hi)); }
   if (T1 <= T0) T1 = T0 + 0.1;
   const sc = $('#scrub'); sc.min = T0; sc.max = T1;
@@ -146,7 +149,7 @@ function range() {
   const a = rel('A'), b = rel('B'), h = [];
   for (const n of ['addr', 'top', 'imp', 'fin']) {
     if (a) h.push(`<i class="mk a" style="left:${pc(a[n] - st.p.A.off)}"></i>`);
-    if (b) { const tb = phaseOn() ? warp(b[n], b, a) : b[n]; h.push(`<i class="mk b" style="left:${pc(tb - st.p.B.off)}"></i>`); }
+    if (b) { const tb = phaseOn() ? warp(b[n], b, a) : b[n] - shiftB(); h.push(`<i class="mk b" style="left:${pc(tb - st.p.B.off)}"></i>`); }
   }
   $('#marks').innerHTML = h.join('');
 }
@@ -163,6 +166,7 @@ function ui() {
     document.querySelectorAll(`.pc [data-p=${id}]`).forEach(b => { if (!['load', 'more'].includes(b.dataset.a)) b.disabled = !ready(id); });
   });
   $('#playBtn').textContent = st.playing ? '❚❚ 멈춤' : '▶ 함께 재생';
+  $('#mAddr').setAttribute('aria-pressed', st.mode === 'addr');
   $('#mImpact').setAttribute('aria-pressed', st.mode === 'impact');
   $('#mPhase').setAttribute('aria-pressed', st.mode === 'phase');
   document.querySelectorAll('#tools [data-a=tool]').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === st.tool));
@@ -493,7 +497,11 @@ function act(a, id, b) {
     case 'play': st.playing = !st.playing; if (st.playing && st.t >= T1 - 0.01) st.t = T0; break;
     case 'back': st.playing = false; st.t = Math.max(T0, st.t - 1 / fps('A')); break;
     case 'fwd': st.playing = false; st.t = Math.min(T1, st.t + 1 / fps('A')); break;
-    case 'mode': st.mode = b.dataset.k; if (st.mode === 'phase' && !(rel('A') && rel('B'))) toast('두 영상 모두 자동 분석이 돼야 구간 맞춤이 됩니다'); break;
+    case 'mode':
+      st.mode = b.dataset.k;
+      if (st.mode !== 'impact' && !(rel('A') && rel('B'))) toast(`두 영상 모두 자동 분석이 돼야 ${st.mode === 'addr' ? '어드레스' : '구간'} 맞춤이 됩니다`);
+      else if (st.mode === 'addr') { st.playing = false; st.t = rel('A').addr - st.p.A.off; } // 맞춘 어드레스 장면부터
+      break;
     case 'jump': { st.playing = false; const r = rel('A') || rel('B'); if (r) st.t = r[b.dataset.k] - (rel('A') ? st.p.A.off : st.p.B.off); else toast('자동 분석된 영상이 없습니다'); break; }
     case 'solo': if (!p.det) { p.det = true; p.play = true; } else p.play = !p.play; break;
     case 'sync': p.det = false; p.play = false; break;
