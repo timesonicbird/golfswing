@@ -1,9 +1,9 @@
 // 스윙 비교 — 화면·재생·그리기·수치
-import { analyze, estimateFps } from './pose.js?v=20261230e';
-import { findCrop, findKeys } from './detect.js?v=20261230e';
-import { findPlane } from './plane.js?v=20261230e';
-import { fingerprint, getAnalysis, putAnalysis, loadState, saveState } from './store.js?v=20261230e';
-import * as cloud from './cloud.js?v=20261230e';
+import { analyze, estimateFps } from './pose.js?v=20261230f';
+import { findCrop, findKeys } from './detect.js?v=20261230f';
+import { findPlane } from './plane.js?v=20261230f';
+import { fingerprint, getAnalysis, putAnalysis, loadState, saveState } from './store.js?v=20261230f';
+import * as cloud from './cloud.js?v=20261230f';
 
 const NS = 'http://www.w3.org/2000/svg';
 const $ = s => document.querySelector(s);
@@ -56,12 +56,12 @@ const paneHTML = id => `<section class="pane">
  </div>
  <div class="clock" id="ck${id}"></div>
  <div class="pc">
-  <button data-a="solo" data-p="${id}" id="so${id}">이 영상만 ▶</button>
-  <button data-a="sync" data-p="${id}">↩ 함께 재생으로</button>
+  <button data-a="solo" data-p="${id}" id="so${id}" aria-label="이 영상만 따로 재생">Single ▶</button>
+  <button data-a="sync" data-p="${id}" id="sy${id}" aria-label="다시 함께 재생">Sync</button>
   <span class="grp" id="stp${id}" hidden><button data-a="sb" data-p="${id}" aria-label="이 영상 한 프레임 뒤로">◀</button><button data-a="sf" data-p="${id}" aria-label="이 영상 한 프레임 앞으로">▶</button></span>
   <span class="grp"><button data-a="n-" data-p="${id}" aria-label="임팩트 한 프레임 앞당기기">−1</button><small id="of${id}"></small><button data-a="n+" data-p="${id}" aria-label="임팩트 한 프레임 늦추기">+1</button></span>
   <button data-a="here" data-p="${id}" id="hr${id}" class="here" hidden>여기가 임팩트</button>
-  <button data-a="load" data-p="${id}">영상 고르기</button>
+  <button data-a="load" data-p="${id}" aria-label="영상 고르기">영상</button>
   <button data-a="up" data-p="${id}" class="cl" hidden>☁ 올리기</button>
  </div></section>`;
 
@@ -180,6 +180,7 @@ function ui() {
     $('#hr' + id).hidden = !(d && d.w && (!d.keys || d.keys.swings > 1));
     const f = Math.round(p.off * fps(id)); $('#of' + id).textContent = '보정 ' + (f > 0 ? '+' : '') + f;
     document.querySelectorAll(`.pc [data-p=${id}]`).forEach(b => { if (b.dataset.a !== 'load') b.disabled = !ready(id); });
+    $('#sy' + id).disabled = !ready(id) || !p.det; // Sync는 따로 재생(Single) 중일 때만
   });
   $('#playBtn').textContent = st.playing ? '❚❚ 멈춤' : '▶ 함께 재생';
   $('#mAddr').setAttribute('aria-pressed', st.mode === 'addr');
@@ -479,9 +480,9 @@ function resultOv(id, { old = false, cached = false, redone = false } = {}) {
   const redo = cached ? `<button data-a="redo" data-p="${id}">다시 분석</button>` : '';
   const note = cached ? '<br>예전에 분석해 둔 결과입니다. 이상하면 "다시 분석"을 누르세요' : '';
   if (k) {
-    showOv(id, `<div><b>${redone ? '다시 분석했습니다' : '임팩트를 찾았습니다'}</b><br><small>${k.imp.toFixed(2)}초 · 신뢰도 ${k.conf}${k.swings > 1 ? ` · 스윙 후보 ${k.swings}개 중 가장 뚜렷한 것<br>다른 스윙이면 "이 영상만 ▶"·◀ ▶로 그 스윙의 임팩트 장면을 찾아 아래 "여기가 임팩트"를 누르세요` : ''}<br>틀리면 아래 −1/+1로 한 프레임씩 고치세요${old ? '<br>지난번 작업(보정·그림)을 복원했습니다' : ''}${note}</small><br><br><div class="row" style="justify-content:center"><button class="big" data-a="ok" data-p="${id}">확정</button>${redo}</div></div>`);
+    showOv(id, `<div><b>${redone ? '다시 분석했습니다' : '임팩트를 찾았습니다'}</b><br><small>${k.imp.toFixed(2)}초 · 신뢰도 ${k.conf}${k.swings > 1 ? ` · 스윙 후보 ${k.swings}개 중 가장 뚜렷한 것<br>다른 스윙이면 "Single ▶"·◀ ▶로 그 스윙의 임팩트 장면을 찾아 아래 "여기가 임팩트"를 누르세요` : ''}<br>틀리면 아래 −1/+1로 한 프레임씩 고치세요${old ? '<br>지난번 작업(보정·그림)을 복원했습니다' : ''}${note}</small><br><br><div class="row" style="justify-content:center"><button class="big" data-a="ok" data-p="${id}">확정</button>${redo}</div></div>`);
   } else {
-    showOv(id, `<div><b>${d.frames ? '스윙을 찾지 못했습니다' : '자동 분석을 못 했습니다'}</b><br><small>${esc(d.err || '손이 올라갔다 내려오는 동작이 뚜렷하지 않습니다.')}<br>"이 영상만 ▶"과 ◀ ▶로 임팩트 장면을 찾은 뒤<br>아래 "여기가 임팩트"를 누르면 그 장면에 맞춰 함께 재생합니다.<br>(어드레스·탑 맞춤과 기준선은 쓸 수 없습니다)${note}</small><br><br><div class="row" style="justify-content:center"><button class="big" data-a="ok" data-p="${id}">알겠습니다</button>${redo}</div></div>`);
+    showOv(id, `<div><b>${d.frames ? '스윙을 찾지 못했습니다' : '자동 분석을 못 했습니다'}</b><br><small>${esc(d.err || '손이 올라갔다 내려오는 동작이 뚜렷하지 않습니다.')}<br>"Single ▶"과 ◀ ▶로 임팩트 장면을 찾은 뒤<br>아래 "여기가 임팩트"를 누르면 그 장면에 맞춰 함께 재생합니다.<br>(어드레스·탑 맞춤과 기준선은 쓸 수 없습니다)${note}</small><br><br><div class="row" style="justify-content:center"><button class="big" data-a="ok" data-p="${id}">알겠습니다</button>${redo}</div></div>`);
   }
 }
 // 열려 있는 영상을 그 자리에서 다시 분석(보정·그림은 유지, 저장된 분석을 새것으로 바꿈)
@@ -612,7 +613,7 @@ function loop(ts) {
   if (st.playing) { st.t += dt * st.speed; if (st.t > T1) st.t = T0; }
   sync(false);
   IDS.forEach(overlay);
-  IDS.forEach(id => { $('#so' + id).textContent = st.p[id].det && st.p[id].play ? '❚❚ 멈춤' : '이 영상만 ▶'; });
+  IDS.forEach(id => { $('#so' + id).textContent = st.p[id].det && st.p[id].play ? '❚❚ 멈춤' : 'Single ▶'; });
   if (document.activeElement !== $('#scrub') || st.playing) $('#scrub').value = st.t;
   $('#time').textContent = fmt(st.t);
   requestAnimationFrame(loop);

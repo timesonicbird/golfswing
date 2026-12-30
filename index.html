@@ -10,7 +10,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230c271d'/%3E%3Ccircle cx='16' cy='16' r='7' fill='%23fff'/%3E%3Ccircle cx='16' cy='16' r='2.4' fill='%23ff5a36'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+KR:wght@400;600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="css/app.css?v=20261230e">
+<link rel="stylesheet" href="css/app.css?v=20261230f">
 </head>
 <body>
 <header>
@@ -85,11 +85,11 @@
     <section class="bar help" aria-label="쓰는 법">
       <h2>쓰는 법</h2>
       <ol>
-        <li>A·B 화면에서 <b>영상 고르기</b>를 누르면 자동으로 자세를 분석해 사람과 골프채가 다 들어오게 확대하고, 어드레스·탑·임팩트를 찾습니다(5초 영상 기준 폰에서 10~20초). 같은 영상을 다시 고르면 지난번 작업이 복원됩니다.</li>
+        <li>A·B 화면에서 <b>영상 고르기</b>(아래 줄의 <b>영상</b>)를 누르면 자동으로 자세를 분석해 사람과 골프채가 다 들어오게 확대하고, 어드레스·탑·임팩트를 찾습니다(5초 영상 기준 폰에서 10~20초). 같은 영상을 다시 고르면 지난번 작업이 복원됩니다.</li>
         <li>"임팩트를 찾았습니다"가 뜨면 <b>확정</b>을 누릅니다. 재생 위치는 어드레스(준비 자세를 마치고 멈춘 장면)에 놓입니다.</li>
-        <li>임팩트가 한두 프레임 어긋나 보이면 그 영상 아래 <b>−1 / +1</b>로 한 프레임씩 맞춥니다. 자동 분석이 안 됐거나 스윙이 여러 번 찍힌 영상에는 <b>여기가 임팩트</b> 버튼이 나옵니다. <b>이 영상만 ▶</b>·◀ ▶로 임팩트 장면을 찾아 누르세요.</li>
+        <li>임팩트가 한두 프레임 어긋나 보이면 그 영상 아래 <b>−1 / +1</b>로 한 프레임씩 맞춥니다. 자동 분석이 안 됐거나 스윙이 여러 번 찍힌 영상에는 <b>여기가 임팩트</b> 버튼이 나옵니다. <b>Single ▶</b>·◀ ▶로 임팩트 장면을 찾아 누르세요.</li>
         <li>위쪽 <b>어드레스 맞춤 · 탑 맞춤 · 임팩트 맞춤</b>: 두 영상을 그 자세 순간에 맞추고 재생 위치도 그 자세로 옮깁니다. 거기서 바로 <b>▶ 함께 재생</b>하면 됩니다(속도 1·0.5·0.25·0.1배, ◀ 1 / 1 ▶ 한 프레임씩, 재생 막대를 끌어 이동).</li>
-        <li>한쪽만 보려면 그 화면의 <b>이 영상만 ▶</b>, 다시 함께 보려면 <b>↩ 함께 재생으로</b>를 누릅니다.</li>
+        <li>한쪽만 따로 보려면 그 화면의 <b>Single ▶</b>, 다시 함께 보려면 <b>Sync</b>를 누릅니다(Sync는 따로 보는 중에만 켜집니다).</li>
         <li>영상 위에서 <b>두 손가락으로 벌리거나 좁히면</b> 확대·축소, <b>한 손가락으로 끌면</b> 옮겨집니다(보기 모드). PC는 마우스 휠로 확대하고 끌어서 옮깁니다. 두 번 누르거나 <b>⤢ 원래대로</b>를 누르면 처음 화면으로 돌아갑니다. 영상 위에서는 페이지가 스크롤되지 않으니 버튼 줄을 끌어 스크롤하세요.</li>
         <li><b>기준선</b> 체크(기본 켬): 어드레스 때 골프채 샤프트를 따라 몸을 지나 머리 위까지 긋는 선입니다. 스윙 내내 그 자리에 남아 채·손이 이 선 위로 지나가는지 봅니다. 채가 잘 안 보이는 영상은 선이 나오지 않습니다. <b>골격선</b>·<b>손 궤적</b>도 체크로 켜고 끕니다.</li>
         <li>그리기: <b>선 · 각도</b>(세 점, 두 번째가 꼭짓점) <b>· 원 · 기준선</b>(직접 긋는 점선, 재생 내내 고정)을 고른 뒤 영상 위에 그립니다. 되돌리기·지우개·A/B 지우기, <b>반대쪽에 복사</b>로 같은 위치에 옮겨 그립니다. 다 그렸으면 <b>보기</b>로 돌아오세요.</li>
@@ -108,6 +108,6 @@
 </div>
 <input type="file" id="file" accept="video/*" class="vis" tabindex="-1" aria-hidden="true">
 <div class="toast" id="toast" role="status" hidden></div>
-<script type="module" src="js/app.js?v=20261230e"></script>
+<script type="module" src="js/app.js?v=20261230f"></script>
 </body>
 </html>
