@@ -1,5 +1,5 @@
 // 브라우저 안 포즈 분석 (MediaPipe Pose Landmarker). 영상은 기기 밖으로 나가지 않는다.
-import { findKeys, findCrop } from './detect.js?v=20261230g';
+import { findKeys, findCrop } from './detect.js?v=20261230h';
 
 const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@1.4.0';
 const MODEL = 'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/latest/pose_landmarker_lite.task';

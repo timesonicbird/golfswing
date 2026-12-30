@@ -1,9 +1,9 @@
 // 스윙 비교 — 화면·재생·그리기·수치
-import { analyze, estimateFps } from './pose.js?v=20261230g';
-import { findCrop, findKeys } from './detect.js?v=20261230g';
-import { findPlane } from './plane.js?v=20261230g';
-import { fingerprint, getAnalysis, putAnalysis, loadState, saveState } from './store.js?v=20261230g';
-import * as cloud from './cloud.js?v=20261230g';
+import { analyze, estimateFps } from './pose.js?v=20261230h';
+import { findCrop, findKeys } from './detect.js?v=20261230h';
+import { findPlane } from './plane.js?v=20261230h';
+import { fingerprint, getAnalysis, putAnalysis, loadState, saveState } from './store.js?v=20261230h';
+import * as cloud from './cloud.js?v=20261230h';
 
 const NS = 'http://www.w3.org/2000/svg';
 const $ = s => document.querySelector(s);
@@ -56,13 +56,17 @@ const paneHTML = id => `<section class="pane">
  </div>
  <div class="clock" id="ck${id}"></div>
  <div class="pc">
-  <button data-a="solo" data-p="${id}" id="so${id}" aria-label="이 영상만 따로 재생">Single ▶</button>
-  <button data-a="sync" data-p="${id}" id="sy${id}" aria-label="다시 함께 재생">Sync</button>
-  <span class="grp" id="stp${id}" hidden><button data-a="sb" data-p="${id}" aria-label="이 영상 한 프레임 뒤로">◀</button><button data-a="sf" data-p="${id}" aria-label="이 영상 한 프레임 앞으로">▶</button></span>
-  <span class="grp"><button data-a="n-" data-p="${id}" aria-label="임팩트 한 프레임 앞당기기">−1</button><small id="of${id}"></small><button data-a="n+" data-p="${id}" aria-label="임팩트 한 프레임 늦추기">+1</button></span>
-  <button data-a="here" data-p="${id}" id="hr${id}" class="here" hidden>여기가 임팩트</button>
-  <button data-a="load" data-p="${id}" aria-label="영상 고르기">Load</button>
-  <button data-a="up" data-p="${id}" class="cl" hidden>☁ 올리기</button>
+  <div class="pcL">
+   <button data-a="solo" data-p="${id}" id="so${id}" aria-label="이 영상만 따로 재생">Single ▶</button>
+   <button data-a="sync" data-p="${id}" id="sy${id}" aria-label="다시 함께 재생">Sync</button>
+   <span class="grp" id="stp${id}" hidden><button data-a="sb" data-p="${id}" aria-label="이 영상 한 프레임 뒤로">◀</button><button data-a="sf" data-p="${id}" aria-label="이 영상 한 프레임 앞으로">▶</button></span>
+  </div>
+  <div class="pcC grp"><button data-a="n-" data-p="${id}" aria-label="임팩트 한 프레임 앞당기기">−1</button><small id="of${id}"></small><button data-a="n+" data-p="${id}" aria-label="임팩트 한 프레임 늦추기">+1</button></div>
+  <div class="pcR">
+   <button data-a="here" data-p="${id}" id="hr${id}" class="here" hidden>여기가 임팩트</button>
+   <button data-a="load" data-p="${id}" aria-label="영상 고르기">Load</button>
+   <button data-a="up" data-p="${id}" class="cl" hidden>☁ 올리기</button>
+  </div>
  </div></section>`;
 
 function mk(tag, at, par) { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (par) par.appendChild(e); return e; }

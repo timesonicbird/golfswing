@@ -31,7 +31,11 @@ svg.dr{pointer-events:none}
 .ov[hidden]{display:none}
 .ov small{color:var(--mute);font-size:13px}
 .pg{height:8px;background:var(--btn);border-radius:4px;overflow:hidden;margin:8px auto;width:80%}.pg i{display:block;height:100%;width:0;background:var(--acc)}
-.pc{padding:6px;display:flex;flex-wrap:wrap;gap:5px;align-items:center}
+/* 영상 아래 버튼 줄: 왼쪽 Single·Sync / 가운데 보정 / 오른쪽 Load. 좁으면 보정이 아래 줄 가운데로 */
+.pc{padding:6px;display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);grid-template-areas:"L C R";gap:5px;align-items:center}
+.pcL,.pcR{display:flex;flex-wrap:wrap;gap:5px;align-items:center;min-width:0}
+.pcL{grid-area:L;justify-content:flex-start}.pcC{grid-area:C;justify-self:center}.pcR{grid-area:R;justify-content:flex-end}
+@media(max-width:820px){.pc{grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"L R" "C C"}.pc button{padding:0 9px}}
 .pc small{font-size:13px;color:var(--mute);padding:0 4px;font-variant-numeric:tabular-nums}
 .grp{display:inline-flex;align-items:center;gap:3px}
 .grp[hidden]{display:none}
