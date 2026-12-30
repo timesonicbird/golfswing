@@ -84,12 +84,14 @@ function detect({ L, w, h }, f) {
 export async function findPlane(url, d, minScore = 10) {
   const k = d.keys, F = d.frames; if (!k || !F) return null;
   const poseAt = t => { const i0 = Math.round(t * d.fps - 0.5); for (const j of [0, 1, -1, 2, -2, 3, -3]) if (F[i0 + j]) return F[i0 + j]; return null; };
-  // 어드레스와 그 뒤 두 장면(1/15초 간격)에서 각각 찾고, 각도가 가운데인 결과를 씀 → 한 장면이 흔들려도 버팀
+  // 어드레스와 그 뒤 두 장면(1/15초 간격)에서 각각 찾음. 선은 어드레스 장면 것을 씀(손이 미세하게 움직여 장면마다
+  // 샤프트 각도가 몇 도씩 달라, 다른 장면 선을 그리면 어드레스 화면에서 어긋나 보임 — 2026-12-30 ④에서 확인).
+  // 어드레스 장면 결과가 나머지와 4° 넘게 다르면(잘못 찾은 것으로 보고) 각도가 가운데인 결과로 대신함
   const times = [0, 2, 4].map(n => k.addr + n / d.fps).filter(t => t < k.top);
   const shots = await grab(url, times);
-  const rs = shots.map(s => { const f = poseAt(s.t); return f ? detect(s, f) : null; }).filter(r => r && r.sc >= minScore);
+  const rs = shots.map((s, i) => { const f = poseAt(s.t), r = f ? detect(s, f) : null; return r && { ...r, t0: i === 0 }; }).filter(r => r && r.sc >= minScore);
   if (!rs.length) return null; // 뚜렷한 채가 안 보이면 선을 긋지 않음
-  rs.sort((p, q) => p.a - q.a);
-  const b = rs[(rs.length - 1) >> 1], W = d.w / b.w, H = d.h / b.h;
+  const first = rs[0].t0 ? rs[0] : null, mid = [...rs].sort((p, q) => p.a - q.a)[(rs.length - 1) >> 1];
+  const b = first && (rs.length < 3 || Math.abs(first.a - mid.a) <= 4) ? first : mid, W = d.w / b.w, H = d.h / b.h;
   return { p: [[(b.bx + b.dx * b.end) * W, (b.by + b.dy * b.end) * H], [(b.bx - b.dx * b.up) * W, (b.by - b.dy * b.up) * H]], score: b.sc, angle: b.a, angles: rs.map(r => r.a) };
 }
