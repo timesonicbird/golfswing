@@ -1,9 +1,9 @@
 // 스윙 비교 — 화면·재생·그리기·수치
-import { analyze, estimateFps } from './pose.js?v=20261230c';
-import { findCrop, findKeys } from './detect.js?v=20261230c';
-import { findPlane } from './plane.js?v=20261230c';
-import { fingerprint, getAnalysis, putAnalysis, loadState, saveState } from './store.js?v=20261230c';
-import * as cloud from './cloud.js?v=20261230c';
+import { analyze, estimateFps } from './pose.js?v=20261230d';
+import { findCrop, findKeys } from './detect.js?v=20261230d';
+import { findPlane } from './plane.js?v=20261230d';
+import { fingerprint, getAnalysis, putAnalysis, loadState, saveState } from './store.js?v=20261230d';
+import * as cloud from './cloud.js?v=20261230d';
 
 const NS = 'http://www.w3.org/2000/svg';
 const $ = s => document.querySelector(s);
@@ -60,6 +60,7 @@ const paneHTML = id => `<section class="pane">
   <button data-a="sync" data-p="${id}">↩ 함께 재생으로</button>
   <span class="grp" id="stp${id}" hidden><button data-a="sb" data-p="${id}" aria-label="이 영상 한 프레임 뒤로">◀</button><button data-a="sf" data-p="${id}" aria-label="이 영상 한 프레임 앞으로">▶</button></span>
   <span class="grp"><button data-a="n-" data-p="${id}" aria-label="임팩트 한 프레임 앞당기기">−1</button><small id="of${id}"></small><button data-a="n+" data-p="${id}" aria-label="임팩트 한 프레임 늦추기">+1</button></span>
+  <button data-a="here" data-p="${id}" id="hr${id}" class="here" hidden>여기가 임팩트</button>
   <button data-a="load" data-p="${id}">영상 고르기</button>
   <button data-a="up" data-p="${id}" class="cl" hidden>☁ 올리기</button>
  </div></section>`;
@@ -175,6 +176,8 @@ function ui() {
     const nm = d ? d.name.replace(/\.[^.]+$/, '') : '';
     $('#nm' + id).textContent = d ? (nm.length > 14 ? '…' + nm.slice(-12) : nm) : '';
     $('#sb' + id).hidden = !p.det; $('#stp' + id).hidden = !p.det;
+    // 자동 분석이 실패했거나 스윙이 여러 개 찍힌 영상에만 '여기가 임팩트'를 보임
+    $('#hr' + id).hidden = !(d && d.w && (!d.keys || d.keys.swings > 1));
     const f = Math.round(p.off * fps(id)); $('#of' + id).textContent = '보정 ' + (f > 0 ? '+' : '') + f;
     document.querySelectorAll(`.pc [data-p=${id}]`).forEach(b => { if (b.dataset.a !== 'load') b.disabled = !ready(id); });
   });
@@ -458,19 +461,20 @@ async function loadFile(id, file, src) {
   if (!a) a = await runAnalysis(id, v, stale);
   if (!a || stale()) return;
   Object.assign(d, a);
-  // 저장된 옛 분석도 지금 규칙(어드레스 = 채가 떨어지기 직전, 확대에 골프채 포함)으로 다시 계산
-  if (d.frames) { d.keys = findKeys(d.frames, d.fps, d.h, d.w) || d.keys; d.crop = findCrop(d.frames, d.w, d.h, d.fps, d.keys); }
-  R[id].u = null;
   const old = src ? src.settings : saved.panes && saved.panes[d.fp];
+  // 저장된 옛 분석도 지금 규칙(어드레스 = 채가 떨어지기 직전, 확대에 골프채 포함)으로 다시 계산.
+  // 전에 '여기가 임팩트'로 고른 스윙이 있으면 그 스윙으로
+  if (d.frames) { d.keys = findKeys(d.frames, d.fps, d.h, d.w, old && old.imp != null ? old.imp : null) || d.keys; d.crop = findCrop(d.frames, d.w, d.h, d.fps, d.keys); }
+  R[id].u = null;
   if (old) { Object.assign(st.p[id], { off: old.off || 0, imp: old.imp ?? null, view: '측면', mir: false }); st.dr[id] = old.dr || []; }
   st.playing = false; toAddr = true; // 손잡이는 어드레스 위치에서 시작(타임라인은 준비 단계부터)
   refresh(); persist();
   planeFor(id, d, stale);
   if (d.keys) {
     const k = d.keys;
-    showOv(id, `<div><b>임팩트를 찾았습니다</b><br><small>${k.imp.toFixed(2)}초 · 신뢰도 ${k.conf}${k.swings > 1 ? ` · 스윙 후보 ${k.swings}개 중 가장 뚜렷한 것` : ''}<br>틀리면 아래 −1/+1로 한 프레임씩 고치세요${old ? '<br>지난번 작업(보정·그림)을 복원했습니다' : ''}</small><br><br><button class="big" data-a="ok" data-p="${id}">확정</button></div>`);
+    showOv(id, `<div><b>임팩트를 찾았습니다</b><br><small>${k.imp.toFixed(2)}초 · 신뢰도 ${k.conf}${k.swings > 1 ? ` · 스윙 후보 ${k.swings}개 중 가장 뚜렷한 것<br>다른 스윙이면 "이 영상만 ▶"·◀ ▶로 그 스윙의 임팩트 장면을 찾아 아래 "여기가 임팩트"를 누르세요` : ''}<br>틀리면 아래 −1/+1로 한 프레임씩 고치세요${old ? '<br>지난번 작업(보정·그림)을 복원했습니다' : ''}</small><br><br><button class="big" data-a="ok" data-p="${id}">확정</button></div>`);
   } else {
-    showOv(id, `<div><b>${d.frames ? '스윙을 찾지 못했습니다' : '자동 분석을 못 했습니다'}</b><br><small>${esc(d.err || '손이 올라갔다 내려오는 동작이 뚜렷하지 않습니다.')}<br>이 영상은 자세 지점(어드레스·탑·임팩트)에 맞출 수 없습니다.<br>"이 영상만 ▶"으로 따로 보거나, 사람이 크게 나오게 다시 찍어 주세요.</small><br><br><button class="big" data-a="ok" data-p="${id}">알겠습니다</button></div>`);
+    showOv(id, `<div><b>${d.frames ? '스윙을 찾지 못했습니다' : '자동 분석을 못 했습니다'}</b><br><small>${esc(d.err || '손이 올라갔다 내려오는 동작이 뚜렷하지 않습니다.')}<br>"이 영상만 ▶"과 ◀ ▶로 임팩트 장면을 찾은 뒤<br>아래 "여기가 임팩트"를 누르면 그 장면에 맞춰 함께 재생합니다.<br>(어드레스·탑 맞춤과 기준선은 쓸 수 없습니다)</small><br><br><button class="big" data-a="ok" data-p="${id}">알겠습니다</button></div>`);
   }
 }
 async function runAnalysis(id, v, stale) {
@@ -505,6 +509,13 @@ function act(a, id, b) {
     }
     case 'solo': if (!p.det) { p.det = true; p.play = true; } else p.play = !p.play; break;
     case 'sync': p.det = false; p.play = false; break;
+    case 'here': { // 지금 보이는 장면을 임팩트로. 스윙이 여러 개면 그 스윙의 어드레스·탑·기준선도 다시 찾음
+      const d = D[id], t = R[id].vd.currentTime;
+      p.imp = t; p.off = 0; p.det = false; p.play = false; st.playing = false; st.mode = 'impact'; st.t = 0;
+      if (d.frames) { const k = findKeys(d.frames, d.fps, d.h, d.w, t); if (k) { d.keys = k; d.crop = findCrop(d.frames, d.w, d.h, d.fps, k); R[id].u = null; planeFor(id, d, () => false); } }
+      toast(id + '의 임팩트를 지금 장면으로 정했습니다');
+      break;
+    }
     case 'sb': p.play = false; R[id].vd.currentTime = Math.max(0, R[id].vd.currentTime - 1 / fps(id)); return;
     case 'sf': p.play = false; R[id].vd.currentTime = R[id].vd.currentTime + 1 / fps(id); return;
     case 'n-': p.off -= 1 / fps(id); break;

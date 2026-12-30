@@ -34,7 +34,8 @@ function bodyHeight(frames, H) {
 }
 
 // 손목 높이 그래프에서 손이 높이 올라간 봉우리 두 개(탑·피니시) 사이 가장 낮은 곳 = 임팩트
-export function findKeys(frames, fps, H, W = H) {
+// near(초)를 주면 그 시각에 가장 가까운 스윙을 고름(사람이 '여기가 임팩트'로 고른 스윙)
+export function findKeys(frames, fps, H, W = H, near = null) {
   const raw = series(frames, H);
   if (!raw) return null;
   const y = smooth(raw, odd(Math.max(3, Math.round(fps * 0.17))));
@@ -58,7 +59,12 @@ export function findKeys(frames, fps, H, W = H) {
   }
   if (!swings.length) return null;
   swings.sort((a, b) => b.depth - a.depth);
-  const { top, imp, fin } = swings[0];
+  let pick = swings[0];
+  if (near != null) {
+    const c = swings.filter(s => s.depth > swings[0].depth * 0.3);
+    pick = c.reduce((p, s) => (Math.abs(s.imp - near * fps) < Math.abs(p.imp - near * fps) ? s : p), c[0]);
+  }
+  const { top, imp, fin } = pick;
   let mx = -Infinity;
   for (let i = 0; i < top; i++) mx = Math.max(mx, y[i]);
   let addr = 0;
