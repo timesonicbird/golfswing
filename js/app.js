@@ -65,7 +65,7 @@ const paneHTML = id => `<section class="pane">
  </div>
  <div class="pc">
   <button data-a="solo" data-p="${id}" id="so${id}">이 영상만 ▶</button>
-  <button data-a="sync" data-p="${id}">⟲ 다시 맞춤</button>
+  <button data-a="sync" data-p="${id}">↩ 함께 재생으로</button>
   <span class="grp" id="stp${id}" hidden><button data-a="sb" data-p="${id}" aria-label="이 영상 한 프레임 뒤로">◀</button><button data-a="sf" data-p="${id}" aria-label="이 영상 한 프레임 앞으로">▶</button></span>
   <span class="grp"><button data-a="n-" data-p="${id}" aria-label="임팩트 한 프레임 앞당기기">−1</button><small id="of${id}"></small><button data-a="n+" data-p="${id}" aria-label="임팩트 한 프레임 늦추기">+1</button></span>
   <button data-a="load" data-p="${id}">영상 고르기</button>
