@@ -24,7 +24,7 @@ st.playing = false;
 function blankPane() { return { fp: null, off: 0, imp: null, det: false, play: false, mir: false, view: '측면' }; }
 const D = { A: null, B: null };
 const cancel = { A: false, B: false };
-let tmp = null, dragging = false, pending = 'A', T0 = -1.5, T1 = 1.2;
+let tmp = null, dragging = false, pending = 'A', T0 = -1.5, T1 = 1.2, TA = null, toAddr = false;
 const R = {};
 
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -161,12 +161,14 @@ function overlay(id) {
 
 function range() {
   const L = IDS.filter(ready).map(id => { const i = impOf(id), sh = id === 'B' ? shiftB() : 0; return { lo: -i - sh, hi: (D[id].dur || i + 1) - i - 0.05 - sh }; });
-  // 타임라인 시작 = 어드레스(두 영상 중 이른 쪽). 분석이 안 된 영상뿐이면 임팩트 −1.6초
+  // 타임라인은 어드레스(두 영상 중 이른 쪽) 1.5초 전부터 — 준비 단계도 재생에 포함. 분석이 안 된 영상뿐이면 임팩트 −1.6초
   const ad = [], ra = rel('A'), rb = rel('B');
   if (ra && ready('A')) ad.push(ra.addr - st.p.A.off);
   if (rb && ready('B')) ad.push((phaseOn() ? warp(rb.addr, rb, ra) : rb.addr - shiftB()) - st.p.B.off);
-  const start = ad.length ? Math.min(...ad) : -1.6;
+  TA = ad.length ? Math.min(...ad) : null;
+  const start = TA != null ? TA - 1.5 : -1.6;
   if (L.length) { T0 = Math.max(start, ...L.map(x => x.lo)); T1 = Math.min(1.3, ...L.map(x => x.hi)); }
+  if (toAddr) { st.t = TA ?? 0; toAddr = false; } // 영상을 열면 손잡이를 어드레스에
   if (T1 <= T0) T1 = T0 + 0.1;
   const sc = $('#scrub'); sc.min = T0; sc.max = T1;
   st.t = Math.max(T0, Math.min(T1, st.t));
@@ -477,7 +479,7 @@ async function loadFile(id, file, src) {
   R[id].u = null;
   const old = src ? src.settings : saved.panes && saved.panes[d.fp];
   if (old) { Object.assign(st.p[id], { off: old.off || 0, imp: old.imp ?? null, view: old.view || '측면', mir: !!old.mir }); st.dr[id] = old.dr || []; }
-  st.t = -99; st.playing = false; // 타임라인 맨 앞(어드레스)에서 시작
+  st.playing = false; toAddr = true; // 손잡이는 어드레스 위치에서 시작(타임라인은 준비 단계부터)
   refresh(); persist();
   planeFor(id, d, stale);
   if (d.keys) {
