@@ -140,7 +140,12 @@ function overlay(id) {
 
 function range() {
   const L = IDS.filter(ready).map(id => { const i = impOf(id), sh = id === 'B' ? shiftB() : 0; return { lo: -i - sh, hi: (D[id].dur || i + 1) - i - 0.05 - sh }; });
-  if (L.length) { T0 = Math.max(-1.6, ...L.map(x => x.lo)); T1 = Math.min(1.3, ...L.map(x => x.hi)); }
+  // 타임라인 시작 = 어드레스(두 영상 중 이른 쪽). 분석이 안 된 영상뿐이면 임팩트 −1.6초
+  const ad = [], ra = rel('A'), rb = rel('B');
+  if (ra && ready('A')) ad.push(ra.addr - st.p.A.off);
+  if (rb && ready('B')) ad.push((phaseOn() ? warp(rb.addr, rb, ra) : rb.addr - shiftB()) - st.p.B.off);
+  const start = ad.length ? Math.min(...ad) : -1.6;
+  if (L.length) { T0 = Math.max(start, ...L.map(x => x.lo)); T1 = Math.min(1.3, ...L.map(x => x.hi)); }
   if (T1 <= T0) T1 = T0 + 0.1;
   const sc = $('#scrub'); sc.min = T0; sc.max = T1;
   st.t = Math.max(T0, Math.min(T1, st.t));
@@ -451,7 +456,7 @@ async function loadFile(id, file, src) {
   R[id].u = null;
   const old = src ? src.settings : saved.panes && saved.panes[d.fp];
   if (old) { Object.assign(st.p[id], { off: old.off || 0, imp: old.imp ?? null, view: old.view || '측면', mir: !!old.mir }); st.dr[id] = old.dr || []; }
-  st.t = 0; st.playing = false;
+  st.t = -99; st.playing = false; // 타임라인 맨 앞(어드레스)에서 시작
   refresh(); persist();
   if (d.keys) {
     const k = d.keys;
