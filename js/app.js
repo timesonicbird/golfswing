@@ -1,9 +1,9 @@
 // 스윙 비교 — 화면·재생·그리기·수치
-import { analyze, estimateFps } from './pose.js?v=20261230d';
-import { findCrop, findKeys } from './detect.js?v=20261230d';
-import { findPlane } from './plane.js?v=20261230d';
-import { fingerprint, getAnalysis, putAnalysis, loadState, saveState } from './store.js?v=20261230d';
-import * as cloud from './cloud.js?v=20261230d';
+import { analyze, estimateFps } from './pose.js?v=20261230e';
+import { findCrop, findKeys } from './detect.js?v=20261230e';
+import { findPlane } from './plane.js?v=20261230e';
+import { fingerprint, getAnalysis, putAnalysis, loadState, saveState } from './store.js?v=20261230e';
+import * as cloud from './cloud.js?v=20261230e';
 
 const NS = 'http://www.w3.org/2000/svg';
 const $ = s => document.querySelector(s);
@@ -458,6 +458,7 @@ async function loadFile(id, file, src) {
   d.rowId = src ? src.rowId : null;
   let a = src ? src.analysis : await getAnalysis(d.fp);
   if (stale()) return;
+  const cached = !src && !!a; // 이 기기에 저장해 둔 분석을 씀 → 확인창에 '다시 분석'을 보임
   if (!a) a = await runAnalysis(id, v, stale);
   if (!a || stale()) return;
   Object.assign(d, a);
@@ -470,12 +471,32 @@ async function loadFile(id, file, src) {
   st.playing = false; toAddr = true; // 손잡이는 어드레스 위치에서 시작(타임라인은 준비 단계부터)
   refresh(); persist();
   planeFor(id, d, stale);
-  if (d.keys) {
-    const k = d.keys;
-    showOv(id, `<div><b>임팩트를 찾았습니다</b><br><small>${k.imp.toFixed(2)}초 · 신뢰도 ${k.conf}${k.swings > 1 ? ` · 스윙 후보 ${k.swings}개 중 가장 뚜렷한 것<br>다른 스윙이면 "이 영상만 ▶"·◀ ▶로 그 스윙의 임팩트 장면을 찾아 아래 "여기가 임팩트"를 누르세요` : ''}<br>틀리면 아래 −1/+1로 한 프레임씩 고치세요${old ? '<br>지난번 작업(보정·그림)을 복원했습니다' : ''}</small><br><br><button class="big" data-a="ok" data-p="${id}">확정</button></div>`);
+  resultOv(id, { old: !!old, cached });
+}
+// 분석 결과 확인창. cached = 저장해 둔 분석을 쓴 경우(다시 분석 버튼을 보임)
+function resultOv(id, { old = false, cached = false, redone = false } = {}) {
+  const d = D[id], k = d.keys;
+  const redo = cached ? `<button data-a="redo" data-p="${id}">다시 분석</button>` : '';
+  const note = cached ? '<br>예전에 분석해 둔 결과입니다. 이상하면 "다시 분석"을 누르세요' : '';
+  if (k) {
+    showOv(id, `<div><b>${redone ? '다시 분석했습니다' : '임팩트를 찾았습니다'}</b><br><small>${k.imp.toFixed(2)}초 · 신뢰도 ${k.conf}${k.swings > 1 ? ` · 스윙 후보 ${k.swings}개 중 가장 뚜렷한 것<br>다른 스윙이면 "이 영상만 ▶"·◀ ▶로 그 스윙의 임팩트 장면을 찾아 아래 "여기가 임팩트"를 누르세요` : ''}<br>틀리면 아래 −1/+1로 한 프레임씩 고치세요${old ? '<br>지난번 작업(보정·그림)을 복원했습니다' : ''}${note}</small><br><br><div class="row" style="justify-content:center"><button class="big" data-a="ok" data-p="${id}">확정</button>${redo}</div></div>`);
   } else {
-    showOv(id, `<div><b>${d.frames ? '스윙을 찾지 못했습니다' : '자동 분석을 못 했습니다'}</b><br><small>${esc(d.err || '손이 올라갔다 내려오는 동작이 뚜렷하지 않습니다.')}<br>"이 영상만 ▶"과 ◀ ▶로 임팩트 장면을 찾은 뒤<br>아래 "여기가 임팩트"를 누르면 그 장면에 맞춰 함께 재생합니다.<br>(어드레스·탑 맞춤과 기준선은 쓸 수 없습니다)</small><br><br><button class="big" data-a="ok" data-p="${id}">알겠습니다</button></div>`);
+    showOv(id, `<div><b>${d.frames ? '스윙을 찾지 못했습니다' : '자동 분석을 못 했습니다'}</b><br><small>${esc(d.err || '손이 올라갔다 내려오는 동작이 뚜렷하지 않습니다.')}<br>"이 영상만 ▶"과 ◀ ▶로 임팩트 장면을 찾은 뒤<br>아래 "여기가 임팩트"를 누르면 그 장면에 맞춰 함께 재생합니다.<br>(어드레스·탑 맞춤과 기준선은 쓸 수 없습니다)${note}</small><br><br><div class="row" style="justify-content:center"><button class="big" data-a="ok" data-p="${id}">알겠습니다</button>${redo}</div></div>`);
   }
+}
+// 열려 있는 영상을 그 자리에서 다시 분석(보정·그림은 유지, 저장된 분석을 새것으로 바꿈)
+async function reanalyze(id) {
+  const d = D[id]; if (!d || !d.w || d.rowId) return;
+  const my = ++seq[id], stale = () => my !== seq[id], p = st.p[id];
+  st.playing = false; p.det = false; cancel[id] = false;
+  const a = await runAnalysis(id, R[id].vd, stale);
+  if (!a || stale()) return;
+  Object.assign(d, a);
+  if (d.frames) { d.keys = findKeys(d.frames, d.fps, d.h, d.w, p.imp) || null; d.crop = findCrop(d.frames, d.w, d.h, d.fps, d.keys); }
+  R[id].u = null; toAddr = true;
+  refresh(); persist();
+  planeFor(id, d, stale);
+  resultOv(id, { redone: true });
 }
 async function runAnalysis(id, v, stale) {
   const prog = (f, m) => !stale() && showOv(id, `<div><b>자세 분석 중 ${Math.round(f * 100)}%</b><div class="pg"><i style="width:${(f * 100).toFixed(0)}%"></i></div><small>${esc(m)}</small><br><br><button data-a="cancel" data-p="${id}">취소하고 직접 지정</button></div>`);
@@ -509,6 +530,7 @@ function act(a, id, b) {
     }
     case 'solo': if (!p.det) { p.det = true; p.play = true; } else p.play = !p.play; break;
     case 'sync': p.det = false; p.play = false; break;
+    case 'redo': reanalyze(id); return;
     case 'here': { // 지금 보이는 장면을 임팩트로. 스윙이 여러 개면 그 스윙의 어드레스·탑·기준선도 다시 찾음
       const d = D[id], t = R[id].vd.currentTime;
       p.imp = t; p.off = 0; p.det = false; p.play = false; st.playing = false; st.mode = 'impact'; st.t = 0;
