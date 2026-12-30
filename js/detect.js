@@ -63,13 +63,26 @@ export function findKeys(frames, fps, H, W = H) {
   for (let i = 0; i < top; i++) mx = Math.max(mx, y[i]);
   let addr = 0;
   for (let i = 0; i < top; i++) if (y[i] > mx - body * 0.03) addr = i;
-  // 어드레스 = 채가 공에서 떨어지기 시작하는 때. 탑에서 거슬러 올라가며 손이 0.15초 동안 키의 3.5% 안에서만 움직인 첫 구간을 찾고, 그 시작 + 1/15초.
-  // 샘플 4개(프레임으로 직접 확인한 시작점) 기준 오차 ±2프레임.
+  // 어드레스 = 준비 자세가 완성돼 멈춰 있는 장면(채가 공에서 떨어지기 직전의 정지).
+  // ① 테이크어웨이 시작 m: 탑에서 거슬러 올라가며 손이 0.15초 동안 키의 3.5% 안에서만 움직인 첫 구간의 시작 + 1/15초
+  //    (샘플 4개, 프레임으로 직접 확인한 시작점 기준 ±2프레임)
+  // ② m에서 다시 거슬러 올라가, 손이 m 위치에서 키의 6% 안에 머문 정지 구간 안에서 최대 0.25초 앞.
+  //    m 자체는 채가 막 움직이기 시작한 순간이라 어드레스로 보기에 늦음(2026-12-30 사용자 지적)
   // (손 높이만 보면 테이크어웨이 초반 손이 거의 수평으로 움직이는 동안을 놓쳐 0.1~0.2초 늦게 잡혔음 — 2026-12-30 샘플 4개 프레임으로 확인)
   const hx = smooth(series(frames, H, f => (f[5][0] + f[6][0]) / 2 * W), 3), hy = smooth(raw, 3);
   const win = Math.max(1, Math.round(fps * 0.15));
   for (let j = top - win; j >= Math.max(0, top - Math.round(fps * 3)); j--) {
-    if (Math.hypot(hx[j + win] - hx[j], hy[j + win] - hy[j]) < body * 0.035) { addr = Math.min(top - 1, j + Math.round(fps / 15)); break; }
+    if (Math.hypot(hx[j + win] - hx[j], hy[j + win] - hy[j]) < body * 0.035) {
+      const m = Math.min(top - 1, j + Math.round(fps / 15));
+      addr = m;
+      // 손목 점의 잔떨림에 정지 구간이 끊기지 않게 0.2초 평균으로 비교
+      const k7 = odd(Math.max(3, Math.round(fps * 0.2))), sx = smooth(hx, k7), sy = smooth(hy, k7);
+      for (let k = 1; k <= Math.round(fps * 0.25) && m - k >= 0; k++) {
+        if (Math.hypot(sx[m - k] - sx[m], sy[m - k] - sy[m]) >= body * 0.06) break; // 잔떨림이 키의 ±5%까지 있어 6%
+        addr = m - k;
+      }
+      break;
+    }
   }
   const speed = Math.max(...[-2, -1, 0, 1].map(d => Math.abs((raw[imp + d + 1] ?? raw[imp]) - (raw[imp + d] ?? raw[imp])))) * fps;
   const t = i => (i + 0.5) / fps;
