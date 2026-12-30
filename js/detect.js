@@ -3,9 +3,9 @@
 
 const odd = k => (k % 2 ? k : k + 1);
 
-function series(frames, H) {
+function series(frames, H, get = f => (f[5][1] + f[6][1]) / 2 * H) {
   const idx = [], val = [];
-  frames.forEach((f, i) => { if (f) { idx.push(i); val.push((f[5][1] + f[6][1]) / 2 * H); } });
+  frames.forEach((f, i) => { if (f) { idx.push(i); val.push(get(f)); } });
   if (idx.length < 5) return null;
   const y = new Float64Array(frames.length);
   let j = 0;
@@ -34,7 +34,7 @@ function bodyHeight(frames, H) {
 }
 
 // 손목 높이 그래프에서 손이 높이 올라간 봉우리 두 개(탑·피니시) 사이 가장 낮은 곳 = 임팩트
-export function findKeys(frames, fps, H) {
+export function findKeys(frames, fps, H, W = H) {
   const raw = series(frames, H);
   if (!raw) return null;
   const y = smooth(raw, odd(Math.max(3, Math.round(fps * 0.17))));
@@ -63,6 +63,14 @@ export function findKeys(frames, fps, H) {
   for (let i = 0; i < top; i++) mx = Math.max(mx, y[i]);
   let addr = 0;
   for (let i = 0; i < top; i++) if (y[i] > mx - body * 0.03) addr = i;
+  // 어드레스 = 채가 공에서 떨어지기 시작하는 때. 탑에서 거슬러 올라가며 손이 0.15초 동안 키의 3.5% 안에서만 움직인 첫 구간을 찾고, 그 시작 + 1/15초.
+  // 샘플 4개(프레임으로 직접 확인한 시작점) 기준 오차 ±2프레임.
+  // (손 높이만 보면 테이크어웨이 초반 손이 거의 수평으로 움직이는 동안을 놓쳐 0.1~0.2초 늦게 잡혔음 — 2026-12-30 샘플 4개 프레임으로 확인)
+  const hx = smooth(series(frames, H, f => (f[5][0] + f[6][0]) / 2 * W), 3), hy = smooth(raw, 3);
+  const win = Math.max(1, Math.round(fps * 0.15));
+  for (let j = top - win; j >= Math.max(0, top - Math.round(fps * 3)); j--) {
+    if (Math.hypot(hx[j + win] - hx[j], hy[j + win] - hy[j]) < body * 0.035) { addr = Math.min(top - 1, j + Math.round(fps / 15)); break; }
+  }
   const speed = Math.max(...[-2, -1, 0, 1].map(d => Math.abs((raw[imp + d + 1] ?? raw[imp]) - (raw[imp + d] ?? raw[imp])))) * fps;
   const t = i => (i + 0.5) / fps;
   const imps = [];

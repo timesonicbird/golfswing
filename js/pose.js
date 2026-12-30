@@ -86,7 +86,7 @@ export async function analyze(v, fps, onProgress, cancelled) {
     await run(i);
     onProgress(++done / first.length * 0.8, '관절 위치 찾는 중');
   }
-  let keys = findKeys(frames, fps, H);
+  let keys = findKeys(frames, fps, H, W);
   if (keys) {
     const dense = new Set();
     const around = (t, r) => { const c = Math.round(t * fps - 0.5); for (let i = c - r; i <= c + r; i++) if (i >= 0 && i < n) dense.add(i); };
@@ -99,7 +99,7 @@ export async function analyze(v, fps, onProgress, cancelled) {
       await run(i);
       onProgress(0.8 + ++k / list.length * 0.2, '임팩트 근처 촘촘히 분석 중');
     }
-    keys = findKeys(frames, fps, H);
+    keys = findKeys(frames, fps, H, W);
   }
   onProgress(1, '끝');
   const crop = findCrop(frames, W, H, fps, keys);

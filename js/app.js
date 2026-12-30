@@ -1,6 +1,6 @@
 // 스윙 비교 — 화면·재생·그리기·수치
 import { analyze, estimateFps } from './pose.js';
-import { findCrop } from './detect.js';
+import { findCrop, findKeys } from './detect.js';
 import { fingerprint, getAnalysis, putAnalysis, loadState, saveState } from './store.js';
 import * as cloud from './cloud.js';
 
@@ -442,7 +442,8 @@ async function loadFile(id, file, src) {
   if (!a) a = await runAnalysis(id, v, stale);
   if (!a || stale()) return;
   Object.assign(d, a);
-  if (d.frames) d.crop = findCrop(d.frames, d.w, d.h, d.fps, d.keys); // 저장된 옛 분석도 지금 규칙(골프채 포함)으로 확대 범위 다시 계산
+  // 저장된 옛 분석도 지금 규칙(어드레스 = 채가 떨어지기 직전, 확대에 골프채 포함)으로 다시 계산
+  if (d.frames) { d.keys = findKeys(d.frames, d.fps, d.h, d.w) || d.keys; d.crop = findCrop(d.frames, d.w, d.h, d.fps, d.keys); }
   R[id].u = null;
   const old = src ? src.settings : saved.panes && saved.panes[d.fp];
   if (old) { Object.assign(st.p[id], { off: old.off || 0, imp: old.imp ?? null, view: old.view || '측면', mir: !!old.mir }); st.dr[id] = old.dr || []; }
