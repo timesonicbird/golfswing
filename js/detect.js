@@ -75,14 +75,26 @@ export function findKeys(frames, fps, H) {
 export function findCrop(frames, W, H, fps, keys) {
   const a = keys ? Math.max(0, Math.round(keys.addr * fps) - 5) : 0;
   const b = keys ? Math.round(keys.fin * fps) + 10 : frames.length;
-  const xs = [], ys = [];
-  for (const f of frames.slice(a, b)) if (f) for (const p of f) if (p[2] > 0.4) { xs.push(p[0] * W); ys.push(p[1] * H); }
-  if (xs.length < 10) return [0, 0, W, H];
-  let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-  const bh = y1 - y0;
-  x0 -= bh * 0.45; x1 += bh * 0.45; y0 -= bh * 0.35; y1 += bh * 0.06;
+  // 몸(관절)이 지나간 범위 + 손이 지나간 자리에서 골프채 길이만큼 뻗는 범위
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, hx0 = Infinity, hx1 = -Infinity, hy0 = Infinity, hy1 = -Infinity, tall = 0, foot = 0, n = 0;
+  for (const f of frames.slice(a, b)) {
+    if (!f) continue;
+    for (const p of f) if (p[2] > 0.4) { const x = p[0] * W, y = p[1] * H; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); n++; }
+    const hx = (f[5][0] + f[6][0]) / 2 * W, hy = (f[5][1] + f[6][1]) / 2 * H;
+    hx0 = Math.min(hx0, hx); hx1 = Math.max(hx1, hx); hy0 = Math.min(hy0, hy); hy1 = Math.max(hy1, hy);
+    const ank = (f[11][1] + f[12][1]) / 2 * H;
+    tall = Math.max(tall, ank - f[0][1] * H); foot = Math.max(foot, ank);
+  }
+  if (n < 10) return [0, 0, W, H];
+  if (!(tall > 0)) tall = y1 - y0;
+  const club = tall * 0.75, m = tall * 0.08; // 드라이버 길이 ≈ 코~발목 길이의 0.75
+  x0 = Math.min(x0 - m, hx0 - club); x1 = Math.max(x1 + m, hx1 + club);
+  y0 = Math.min(y0 - m, hy0 - club * 0.4); // 손이 가장 높을 때(탑·피니시) 채는 거의 눕혀져 있어 위로는 덜 뻗음
+  y1 = Math.min(Math.max(y1 + m, hy1 + club), foot + tall * 0.1); // 땅 아래로는 넓히지 않음
+  // 영상 밖은 잘라 내고, 영상 안에서 3:4로 맞춤
+  x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(W, x1); y1 = Math.min(H, y1);
   let w = x1 - x0, h = y1 - y0;
-  if (w / h < 0.75) { x0 -= (h * 0.75 - w) / 2; w = h * 0.75; }
-  else { y0 -= (w / 0.75 - h) / 2; h = w / 0.75; }
+  if (w / h < 0.75) { const nw = Math.min(W, h * 0.75); x0 = Math.max(0, Math.min(W - nw, x0 - (nw - w) / 2)); w = nw; }
+  else { const nh = Math.min(H, w / 0.75); y0 = Math.max(0, Math.min(H - nh, y0 - (nh - h) / 2)); h = nh; }
   return [Math.round(x0), Math.round(y0), Math.round(w), Math.round(h)];
 }

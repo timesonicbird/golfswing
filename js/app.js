@@ -56,6 +56,7 @@ const paneHTML = id => `<section class="pane">
   <div class="tag"><i class="dot" style="background:var(--${id.toLowerCase()})"></i><b>${id}</b><span id="nm${id}"></span></div>
   <div class="solo" id="sb${id}" hidden>따로 재생 중</div>
   <div class="clock" id="ck${id}"></div>
+  <button class="zr" data-a="zr" data-p="${id}" id="zr${id}" aria-label="확대 원래대로" hidden>⤢<span> 원래대로</span></button>
   <div class="ov" id="ov${id}"></div>
  </div>
  <div class="pc">
@@ -86,6 +87,7 @@ function build(id) {
   r.dr.addEventListener('pointermove', e => move(e, id));
   r.dr.addEventListener('pointerup', e => up(e, id));
   R[id] = r;
+  gestures(id);
   const prev = saved.last && saved.last[id];
   showOv(id, `<div><b>영상 ${id}</b><br><small>${prev ? '지난번: ' + esc(prev) + '<br>같은 영상을 고르면 작업이 복원됩니다' : '비교할 스윙 영상을 고르세요'}</small><br><br><button class="big" data-a="load" data-p="${id}">영상 고르기</button></div>`);
 }
@@ -97,9 +99,12 @@ function layout(id) {
   const W = d.w, H = d.h, sw = r.st.clientWidth, sh = r.st.clientHeight;
   const c = st.zoom && d.crop ? d.crop.slice() : [0, 0, W, H];
   if (p.mir) c[0] = W - c[0] - c[2];
-  const s = Math.min(sw / c[2], sh / c[3]);
-  const ox = (sw - c[2] * s) / 2 - c[0] * s, oy = (sh - c[3] * s) / 2 - c[1] * s;
-  r.L = { s, ox, oy };
+  const s0 = Math.min(sw / c[2], sh / c[3]);
+  // 손으로 확대·이동한 상태(u: 배율 z, 화면 가운데에 올 영상 위치 cx·cy)
+  const u = r.u || { z: 1, cx: c[0] + c[2] / 2, cy: c[1] + c[3] / 2 };
+  const s = s0 * u.z, ox = sw / 2 - u.cx * s, oy = sh / 2 - u.cy * s;
+  r.L = { s, ox, oy, s0, sw, sh };
+  $('#zr' + id).hidden = !r.u;
   Object.assign(r.wd.style, { width: W + 'px', height: H + 'px', transform: `translate(${ox}px,${oy}px) scale(${s})` });
   r.wd.style.setProperty('--lw', (2.5 / s) + 'px');
   r.wd.style.setProperty('--jr', (3.2 / s) + 'px');
@@ -195,6 +200,75 @@ function metrics() {
 }
 
 // ---- 그리기
+// ---- 손으로 확대·이동: 두 손가락 벌리기/좁히기, 마우스 휠, 보기 모드에서 끌기, 두 번 누르면 원래대로
+function setView(id, z, cx, cy) {
+  const r = R[id], d = D[id], L = r.L; if (!d || !L) return;
+  const zmin = Math.min(1, Math.min(L.sw / d.w, L.sh / d.h) / L.s0); // 영상 전체가 보일 때까지만 축소
+  z = Math.max(zmin, Math.min(8, z));
+  r.u = { z, cx: Math.max(0, Math.min(d.w, cx)), cy: Math.max(0, Math.min(d.h, cy)) };
+  layout(id);
+}
+function zoomAt(id, C, k) {
+  const L = R[id].L; if (!L) return;
+  const wx = (C[0] - L.ox) / L.s, wy = (C[1] - L.oy) / L.s; // 손가락 아래 영상 지점은 그대로 둠
+  const z = L.s / L.s0 * k, s = L.s0 * z;
+  setView(id, z, (L.sw / 2 - (C[0] - wx * s)) / s, (L.sh / 2 - (C[1] - wy * s)) / s);
+}
+function panBy(id, dx, dy) {
+  const L = R[id].L; if (!L) return;
+  setView(id, L.s / L.s0, (L.sw / 2 - L.ox - dx) / L.s, (L.sh / 2 - L.oy - dy) / L.s);
+}
+function resetView(id) { if (R[id]) { R[id].u = null; layout(id); } }
+function gestures(id) {
+  const r = R[id], el = r.st, pts = new Map();
+  let tap = 0, moved = 0;
+  const at = e => { const b = el.getBoundingClientRect(); return [e.clientX - b.left, e.clientY - b.top]; };
+  const skip = e => !ready(id) || e.target.closest('button') || !$('#ov' + id).hidden;
+  el.addEventListener('pointerdown', e => {
+    if (skip(e)) return;
+    pts.set(e.pointerId, at(e)); moved = 0;
+    if (pts.size === 2) {
+      // 그리던 중에 두 번째 손가락이 닿으면 그리기를 취소하고 확대로 넘어감
+      e.stopPropagation();
+      if (tmp && tmp.id === id) { tmp = null; dragging = false; drawD(id); }
+    }
+    if (st.tool === 'view' || pts.size === 2) try { el.setPointerCapture(e.pointerId); } catch { /* 일부 브라우저 */ }
+  }, true);
+  el.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return;
+    const q = at(e), o = pts.get(e.pointerId);
+    if (pts.size >= 2) {
+      const [a, b] = [...pts.values()], other = a === o ? b : a;
+      const d0 = Math.hypot(o[0] - other[0], o[1] - other[1]), d1 = Math.hypot(q[0] - other[0], q[1] - other[1]);
+      const m0 = [(o[0] + other[0]) / 2, (o[1] + other[1]) / 2], m1 = [(q[0] + other[0]) / 2, (q[1] + other[1]) / 2];
+      panBy(id, m1[0] - m0[0], m1[1] - m0[1]);
+      if (d0 > 10) zoomAt(id, m1, d1 / d0);
+      e.preventDefault();
+    } else if (st.tool === 'view') {
+      panBy(id, q[0] - o[0], q[1] - o[1]);
+    }
+    moved += Math.hypot(q[0] - o[0], q[1] - o[1]);
+    pts.set(e.pointerId, q);
+  });
+  const end = e => {
+    if (!pts.has(e.pointerId)) return;
+    const single = pts.size === 1;
+    pts.delete(e.pointerId);
+    // 보기 모드에서 짧게 두 번 누르면 원래대로
+    if (e.type === 'pointerup' && single && st.tool === 'view' && moved < 8) {
+      const now = Date.now(); if (now - tap < 320) { resetView(id); tap = 0; } else tap = now;
+    }
+  };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+  el.addEventListener('wheel', e => {
+    if (!ready(id) || !$('#ov' + id).hidden) return;
+    e.preventDefault();
+    zoomAt(id, at(e), Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0015)));
+  }, { passive: false });
+  el.addEventListener('gesturestart', e => e.preventDefault()); // 아이폰 Safari 페이지 확대 막기
+}
+
 const pt = (e, id) => { const r = R[id], b = r.st.getBoundingClientRect(); return [(e.clientX - b.left - r.L.ox) / r.L.s, (e.clientY - b.top - r.L.oy) / r.L.s]; };
 function down(e, id) {
   if (st.tool === 'view' || !R[id].L) return;
@@ -368,6 +442,8 @@ async function loadFile(id, file, src) {
   if (!a) a = await runAnalysis(id, v, stale);
   if (!a || stale()) return;
   Object.assign(d, a);
+  if (d.frames) d.crop = findCrop(d.frames, d.w, d.h, d.fps, d.keys); // 저장된 옛 분석도 지금 규칙(골프채 포함)으로 확대 범위 다시 계산
+  R[id].u = null;
   const old = src ? src.settings : saved.panes && saved.panes[d.fp];
   if (old) { Object.assign(st.p[id], { off: old.off || 0, imp: old.imp ?? null, view: old.view || '측면', mir: !!old.mir }); st.dr[id] = old.dr || []; }
   st.t = 0; st.playing = false;
@@ -388,6 +464,7 @@ async function reanalyze(id) {
   const a = await runAnalysis(id, R[id].vd, stale);
   if (!a || stale()) return;
   Object.assign(d, a);
+  R[id].u = null;
   refresh();
   showOv(id, d.keys ? `<div><b>다시 분석했습니다</b><br><small>임팩트 ${d.keys.imp.toFixed(2)}초 · 신뢰도 ${d.keys.conf}</small><br><br><button class="big" data-a="ok" data-p="${id}">확정</button></div>`
     : `<div><b>스윙을 찾지 못했습니다</b><br><small>더보기 → "여기가 임팩트"로 직접 지정하세요</small><br><br><button class="big" data-a="ok" data-p="${id}">알겠습니다</button></div>`);
@@ -425,7 +502,8 @@ function act(a, id, b) {
     case 'n+': p.off += 1 / fps(id); break;
     case 'here': p.imp = R[id].vd.currentTime; p.off = 0; p.det = false; p.play = false; st.t = 0; st.playing = false; toast(id + '의 임팩트를 지금 프레임으로 정했습니다'); break;
     case 'view': p.view = VIEWS[(VIEWS.indexOf(p.view) + 1) % VIEWS.length]; break;
-    case 'mir': p.mir = !p.mir; break;
+    case 'mir': p.mir = !p.mir; R[id].u = null; break;
+    case 'zr': resetView(id); return;
     case 'redo': reanalyze(id); return;
     case 'tool': st.tool = b.dataset.k; tmp = null; IDS.forEach(drawD); break;
     case 'undo': if (tmp) tmp = null; else st.dr[st.last].pop(); break;
@@ -514,7 +592,7 @@ document.addEventListener('keydown', e => {
 $('#scrub').addEventListener('input', e => { st.playing = false; st.t = +e.target.value; ui(); });
 $('#speed').addEventListener('change', e => { st.speed = +e.target.value; persist(); });
 $('#oSkel').addEventListener('change', e => { st.skel = e.target.checked; persist(); });
-$('#oZoom').addEventListener('change', e => { st.zoom = e.target.checked; IDS.forEach(layout); persist(); });
+$('#oZoom').addEventListener('change', e => { st.zoom = e.target.checked; IDS.forEach(id => { R[id].u = null; layout(id); }); persist(); });
 $('#oTrace').addEventListener('change', e => { st.trace = e.target.checked; persist(); });
 $('#file').addEventListener('change', e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) loadFile(pending, f); });
 
