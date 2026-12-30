@@ -1,9 +1,9 @@
 // 스윙 비교 — 화면·재생·그리기·수치
-import { analyze, estimateFps } from './pose.js?v=20261230h';
-import { findCrop, findKeys } from './detect.js?v=20261230h';
-import { findPlane } from './plane.js?v=20261230h';
-import { fingerprint, getAnalysis, putAnalysis, loadState, saveState } from './store.js?v=20261230h';
-import * as cloud from './cloud.js?v=20261230h';
+import { analyze, estimateFps } from './pose.js?v=20261230i';
+import { findCrop, findKeys } from './detect.js?v=20261230i';
+import { findPlane } from './plane.js?v=20261230i';
+import { fingerprint, getAnalysis, putAnalysis, loadState, saveState } from './store.js?v=20261230i';
+import * as cloud from './cloud.js?v=20261230i';
 
 const NS = 'http://www.w3.org/2000/svg';
 const $ = s => document.querySelector(s);
@@ -128,6 +128,31 @@ async function planeFor(id, d, stale) {
   } catch { /* 못 찾으면 선 없이 */ }
 }
 
+// 손 궤적: 잘 보이는 손목만 쓰고, 튀는 점은 중앙값으로 걸러낸 뒤 시간 가우시안으로 부드럽게
+function handPath(d) {
+  if (d._hp && d._hp.src === d.frames) return d._hp.pts;
+  const raw = [];
+  d.frames.forEach((g, i) => {
+    if (!g) return;
+    const ok = [g[5], g[6]].filter(q => q[2] > 0.5);
+    if (ok.length) raw.push({ i, x: ok.reduce((s, q) => s + q[0], 0) / ok.length, y: ok.reduce((s, q) => s + q[1], 0) / ok.length });
+  });
+  const med = arr => { const v = arr.slice().sort((p, q) => p - q); return v[v.length >> 1]; };
+  const m = raw.map((p, j) => {
+    const w = raw.slice(Math.max(0, j - 2), j + 3);
+    return { i: p.i, x: med(w.map(q => q.x)), y: med(w.map(q => q.y)) };
+  });
+  const sg = 0.035 * d.fps, rad = Math.ceil(sg * 2.5);
+  const pts = m.map((p, j) => {
+    let sw = 0, sx = 0, sy = 0;
+    for (let k = j; k >= 0 && p.i - m[k].i <= rad; k--) { const w = Math.exp(-((p.i - m[k].i) ** 2) / (2 * sg * sg)); sw += w; sx += w * m[k].x; sy += w * m[k].y; }
+    for (let k = j + 1; k < m.length && m[k].i - p.i <= rad; k++) { const w = Math.exp(-((m[k].i - p.i) ** 2) / (2 * sg * sg)); sw += w; sx += w * m[k].x; sy += w * m[k].y; }
+    return { i: p.i, x: sx / sw, y: sy / sw };
+  });
+  d._hp = { src: d.frames, pts };
+  return pts;
+}
+
 function overlay(id) {
   const r = R[id], d = D[id];
   if (!d || !d.w) { r.sk.style.display = 'none'; $('#ck' + id).textContent = ''; return; }
@@ -146,7 +171,7 @@ function overlay(id) {
   f.forEach((q, i) => { r.dots[i].setAttribute('cx', X(q)); r.dots[i].setAttribute('cy', Y(q)); r.dots[i].style.display = i === 0 ? 'none' : sk; });
   if (st.trace && d.keys) {
     const a = Math.floor(d.keys.addr * d.fps), pts = [];
-    for (let i = a; i <= n; i++) { const g = d.frames[i]; if (g) pts.push(((g[5][0] + g[6][0]) / 2 * d.w).toFixed(0) + ',' + ((g[5][1] + g[6][1]) / 2 * d.h).toFixed(0)); }
+    for (const p of handPath(d)) if (p.i >= a && p.i <= n) pts.push((p.x * d.w).toFixed(1) + ',' + (p.y * d.h).toFixed(1));
     r.trace.setAttribute('points', pts.join(' ')); r.trace.style.display = '';
   } else r.trace.style.display = 'none';
 }
