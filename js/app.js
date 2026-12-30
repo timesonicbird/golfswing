@@ -1,9 +1,9 @@
 // 스윙 비교 — 화면·재생·그리기·수치
-import { analyze, estimateFps } from './pose.js';
-import { findCrop, findKeys } from './detect.js';
-import { findPlane } from './plane.js';
-import { fingerprint, getAnalysis, putAnalysis, loadState, saveState } from './store.js';
-import * as cloud from './cloud.js';
+import { analyze, estimateFps } from './pose.js?v=20261230b';
+import { findCrop, findKeys } from './detect.js?v=20261230b';
+import { findPlane } from './plane.js?v=20261230b';
+import { fingerprint, getAnalysis, putAnalysis, loadState, saveState } from './store.js?v=20261230b';
+import * as cloud from './cloud.js?v=20261230b';
 
 const NS = 'http://www.w3.org/2000/svg';
 const $ = s => document.querySelector(s);
