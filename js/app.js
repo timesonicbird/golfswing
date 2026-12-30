@@ -59,10 +59,10 @@ const paneHTML = id => `<section class="pane">
   </div>
   <div class="tag"><i class="dot" style="background:var(--${id.toLowerCase()})"></i><b>${id}</b><span id="nm${id}"></span></div>
   <div class="solo" id="sb${id}" hidden>따로 재생 중</div>
-  <div class="clock" id="ck${id}"></div>
   <button class="zr" data-a="zr" data-p="${id}" id="zr${id}" aria-label="확대 원래대로" hidden>⤢<span> 원래대로</span></button>
   <div class="ov" id="ov${id}"></div>
  </div>
+ <div class="clock" id="ck${id}"></div>
  <div class="pc">
   <button data-a="solo" data-p="${id}" id="so${id}">이 영상만 ▶</button>
   <button data-a="sync" data-p="${id}">↩ 함께 재생으로</button>

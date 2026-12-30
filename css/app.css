@@ -25,7 +25,7 @@ svg.dr{pointer-events:none}
 .dr line,.dr circle.o{stroke-width:var(--lw);fill:none;stroke-linecap:round}
 .tag{position:absolute;left:6px;top:6px;display:flex;flex-wrap:wrap;gap:2px 6px;align-items:center;font-size:13px;background:rgba(0,0,0,.6);padding:3px 8px;border-radius:6px;max-width:calc(100% - 12px);overflow-wrap:anywhere}
 .dot{width:10px;height:10px;border-radius:50%;display:inline-block}
-.clock{position:absolute;right:6px;bottom:6px;font-variant-numeric:tabular-nums;font-size:13px;background:rgba(0,0,0,.6);padding:2px 7px;border-radius:6px}
+.clock{text-align:right;font-variant-numeric:tabular-nums;font-size:13px;color:var(--mute);padding:3px 10px 0;min-height:22px}
 .solo{position:absolute;left:6px;bottom:6px;background:var(--acc);color:#fff;font-size:13px;font-weight:700;padding:2px 8px;border-radius:6px}
 .ov{position:absolute;inset:0;display:grid;place-items:center;background:rgba(5,8,7,.86);text-align:center;padding:12px;font-size:14px;overflow:auto}
 .ov[hidden]{display:none}
