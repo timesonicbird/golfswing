@@ -143,15 +143,17 @@ function overlay(id) {
   if (!d || !d.w) { r.sk.style.display = 'none'; $('#ck' + id).textContent = ''; return; }
   const t = r.vd.currentTime || 0;
   $('#ck' + id).textContent = fmt(t - impOf(id));
-  if (!st.skel || !d.frames) { r.sk.style.display = 'none'; return; }
+  // 골격선과 손 궤적은 같은 층이지만 따로 켜고 끔(하나라도 켜져 있으면 층을 보임)
+  if (!(st.skel || st.trace) || !d.frames) { r.sk.style.display = 'none'; return; }
   let n = Math.max(0, Math.min(d.frames.length - 1, Math.floor(t * d.fps)));
   let f = d.frames[n];
   for (let k = 1; !f && k <= 8; k++) f = d.frames[n - k] || d.frames[n + k];
   if (!f) { r.sk.style.display = 'none'; return; }
   r.sk.style.display = '';
   const X = q => q[0] * d.w, Y = q => q[1] * d.h;
-  BONES.forEach(([a, b], i) => { const e = r.bones[i]; e.setAttribute('x1', X(f[a])); e.setAttribute('y1', Y(f[a])); e.setAttribute('x2', X(f[b])); e.setAttribute('y2', Y(f[b])); });
-  f.forEach((q, i) => { r.dots[i].setAttribute('cx', X(q)); r.dots[i].setAttribute('cy', Y(q)); r.dots[i].style.display = i === 0 ? 'none' : ''; });
+  const sk = st.skel ? '' : 'none';
+  BONES.forEach(([a, b], i) => { const e = r.bones[i]; e.style.display = sk; e.setAttribute('x1', X(f[a])); e.setAttribute('y1', Y(f[a])); e.setAttribute('x2', X(f[b])); e.setAttribute('y2', Y(f[b])); });
+  f.forEach((q, i) => { r.dots[i].setAttribute('cx', X(q)); r.dots[i].setAttribute('cy', Y(q)); r.dots[i].style.display = i === 0 ? 'none' : sk; });
   if (st.trace && d.keys) {
     const a = Math.floor(d.keys.addr * d.fps), pts = [];
     for (let i = a; i <= n; i++) { const g = d.frames[i]; if (g) pts.push(((g[5][0] + g[6][0]) / 2 * d.w).toFixed(0) + ',' + ((g[5][1] + g[6][1]) / 2 * d.h).toFixed(0)); }
