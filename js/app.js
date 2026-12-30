@@ -1,14 +1,13 @@
 // 스윙 비교 — 화면·재생·그리기·수치
-import { analyze, estimateFps } from './pose.js?v=20261230b';
-import { findCrop, findKeys } from './detect.js?v=20261230b';
-import { findPlane } from './plane.js?v=20261230b';
-import { fingerprint, getAnalysis, putAnalysis, loadState, saveState } from './store.js?v=20261230b';
-import * as cloud from './cloud.js?v=20261230b';
+import { analyze, estimateFps } from './pose.js?v=20261230c';
+import { findCrop, findKeys } from './detect.js?v=20261230c';
+import { findPlane } from './plane.js?v=20261230c';
+import { fingerprint, getAnalysis, putAnalysis, loadState, saveState } from './store.js?v=20261230c';
+import * as cloud from './cloud.js?v=20261230c';
 
 const NS = 'http://www.w3.org/2000/svg';
 const $ = s => document.querySelector(s);
 const IDS = ['A', 'B'];
-const VIEWS = ['측면', '정면', '비스듬히', '뒤쪽'];
 // 관절 순서: 코, 왼어깨, 오른어깨, 왼팔꿈치, 오른팔꿈치, 왼손목, 오른손목, 왼엉덩이, 오른엉덩이, 왼무릎, 오른무릎, 왼발목, 오른발목
 const BONES = [[1, 2], [1, 3], [3, 5], [2, 4], [4, 6], [1, 7], [2, 8], [7, 8], [7, 9], [9, 11], [8, 10], [10, 12]];
 
@@ -21,6 +20,7 @@ const st = {
   ...(saved.ui || {})
 };
 st.playing = false;
+if (!['addr', 'top', 'impact'].includes(st.mode)) st.mode = 'impact'; // 없앤 '구간 맞춤'이 저장돼 있던 경우
 function blankPane() { return { fp: null, off: 0, imp: null, det: false, play: false, mir: false, view: '측면' }; }
 const D = { A: null, B: null };
 const cancel = { A: false, B: false };
@@ -36,18 +36,10 @@ function rel(id) {
   const i = impOf(id), k = d.keys;
   return { addr: k.addr - i, top: k.top - i, imp: 0, fin: k.fin - i };
 }
-function warp(t, a, b) {
-  const ka = [a.addr, a.top, 0, a.fin], kb = [b.addr, b.top, 0, b.fin];
-  if (t <= ka[0]) return t - ka[0] + kb[0];
-  for (let i = 1; i < 4; i++) if (t <= ka[i]) return kb[i - 1] + (t - ka[i - 1]) / (ka[i] - ka[i - 1]) * (kb[i] - kb[i - 1]);
-  return t - ka[3] + kb[3];
-}
-const slope = (t, a, b) => (warp(t + 0.01, a, b) - warp(t - 0.01, a, b)) / 0.02;
-const phaseOn = () => st.mode === 'phase' && rel('A') && rel('B');
-// 어드레스 맞춤: B를 통째로 밀어서 두 영상의 어드레스를 같은 순간에 둠(재생 속도는 그대로)
-const addrOn = () => st.mode === 'addr' && rel('A') && rel('B');
-const shiftB = () => (addrOn() ? rel('B').addr - rel('A').addr : 0);
-const relT = id => (id === 'B' ? (phaseOn() ? warp(st.t, rel('A'), rel('B')) : st.t + shiftB()) : st.t);
+// 맞춤 방식: 어드레스·탑·임팩트 중 고른 자세 순간에 두 영상을 맞춤. B를 통째로 밀어 같은 순간에 둠(재생 속도는 그대로)
+const KEY = { addr: 'addr', top: 'top', impact: 'imp' };
+const shiftB = () => { const k = KEY[st.mode], a = rel('A'), b = rel('B'); return k && a && b ? b[k] - a[k] : 0; };
+const relT = id => (id === 'B' ? st.t + shiftB() : st.t);
 const target = id => impOf(id) + relT(id) + st.p[id].off;
 const fmt = t => Math.abs(t) < 0.004 ? '임팩트' : (t < 0 ? '임팩트 −' : '임팩트 +') + Math.abs(t).toFixed(2) + '초';
 
@@ -70,13 +62,6 @@ const paneHTML = id => `<section class="pane">
   <span class="grp"><button data-a="n-" data-p="${id}" aria-label="임팩트 한 프레임 앞당기기">−1</button><small id="of${id}"></small><button data-a="n+" data-p="${id}" aria-label="임팩트 한 프레임 늦추기">+1</button></span>
   <button data-a="load" data-p="${id}">영상 고르기</button>
   <button data-a="up" data-p="${id}" class="cl" hidden>☁ 올리기</button>
-  <button data-a="more" data-p="${id}" aria-expanded="false">⋯ 더보기</button>
-  <span class="grp more" id="mr${id}" hidden>
-   <button data-a="here" data-p="${id}">여기가 임팩트</button>
-   <button data-a="view" data-p="${id}" id="vb${id}"></button>
-   <button data-a="mir" data-p="${id}" id="mi${id}" aria-pressed="false">좌우 반전</button>
-   <button data-a="redo" data-p="${id}">다시 분석</button>
-  </span>
  </div></section>`;
 
 function mk(tag, at, par) { const e = document.createElementNS(NS, tag); for (const k in at) e.setAttribute(k, at[k]); if (par) par.appendChild(e); return e; }
@@ -166,7 +151,7 @@ function range() {
   // 타임라인은 어드레스(두 영상 중 이른 쪽) 1.5초 전부터 — 준비 단계도 재생에 포함. 분석이 안 된 영상뿐이면 임팩트 −1.6초
   const ad = [], ra = rel('A'), rb = rel('B');
   if (ra && ready('A')) ad.push(ra.addr - st.p.A.off);
-  if (rb && ready('B')) ad.push((phaseOn() ? warp(rb.addr, rb, ra) : rb.addr - shiftB()) - st.p.B.off);
+  if (rb && ready('B')) ad.push((rb.addr - shiftB()) - st.p.B.off);
   TA = ad.length ? Math.min(...ad) : null;
   const start = TA != null ? TA - 1.5 : -1.6;
   if (L.length) { T0 = Math.max(start, ...L.map(x => x.lo)); T1 = Math.min(1.3, ...L.map(x => x.hi)); }
@@ -179,7 +164,7 @@ function range() {
   const a = rel('A'), b = rel('B'), h = [];
   for (const n of ['addr', 'top', 'imp', 'fin']) {
     if (a) h.push(`<i class="mk a" style="left:${pc(a[n] - st.p.A.off)}"></i>`);
-    if (b) { const tb = phaseOn() ? warp(b[n], b, a) : b[n] - shiftB(); h.push(`<i class="mk b" style="left:${pc(tb - st.p.B.off)}"></i>`); }
+    if (b) { const tb = b[n] - shiftB(); h.push(`<i class="mk b" style="left:${pc(tb - st.p.B.off)}"></i>`); }
   }
   $('#marks').innerHTML = h.join('');
 }
@@ -188,17 +173,15 @@ function ui() {
   IDS.forEach(id => {
     const p = st.p[id], d = D[id];
     const nm = d ? d.name.replace(/\.[^.]+$/, '') : '';
-    $('#nm' + id).textContent = d ? (nm.length > 14 ? '…' + nm.slice(-12) : nm) + ' · ' + p.view : '';
-    $('#vb' + id).textContent = '각도: ' + p.view;
+    $('#nm' + id).textContent = d ? (nm.length > 14 ? '…' + nm.slice(-12) : nm) : '';
     $('#sb' + id).hidden = !p.det; $('#stp' + id).hidden = !p.det;
-    $('#mi' + id).setAttribute('aria-pressed', p.mir);
     const f = Math.round(p.off * fps(id)); $('#of' + id).textContent = '보정 ' + (f > 0 ? '+' : '') + f;
-    document.querySelectorAll(`.pc [data-p=${id}]`).forEach(b => { if (!['load', 'more'].includes(b.dataset.a)) b.disabled = !ready(id); });
+    document.querySelectorAll(`.pc [data-p=${id}]`).forEach(b => { if (b.dataset.a !== 'load') b.disabled = !ready(id); });
   });
   $('#playBtn').textContent = st.playing ? '❚❚ 멈춤' : '▶ 함께 재생';
   $('#mAddr').setAttribute('aria-pressed', st.mode === 'addr');
   $('#mImpact').setAttribute('aria-pressed', st.mode === 'impact');
-  $('#mPhase').setAttribute('aria-pressed', st.mode === 'phase');
+  $('#mTop').setAttribute('aria-pressed', st.mode === 'top');
   document.querySelectorAll('#tools [data-a=tool]').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === st.tool));
   document.querySelectorAll('#posChips button').forEach(b => b.setAttribute('aria-pressed', b.dataset.k === st.pos));
   $('#app').classList.toggle('drawing', st.tool !== 'view');
@@ -217,7 +200,6 @@ function metrics() {
   const box = $('#metrics'), A = st.p.A, B = st.p.B;
   const msg = t => { box.textContent = ''; const w = document.createElement('div'); w.className = 'warn'; w.textContent = t; box.appendChild(w); };
   if (!ready('A') || !ready('B')) return msg('두 영상을 모두 고르면 자세별 수치를 비교합니다.');
-  if (A.view !== B.view) return msg(`A는 ${A.view}, B는 ${B.view} 영상이라 수치를 비교하지 않습니다. 각도가 맞다면 더보기 → 각도로 바꿔 주세요.`);
   const val = id => {
     const d = D[id]; if (!d.frames || !d.keys) return null;
     const P = k => { const i = Math.floor((d.keys[k] - (k === 'imp' ? d.keys.imp - impOf(id) : 0)) * d.fps); let f = d.frames[i]; for (let j = 1; !f && j < 6; j++) f = d.frames[i - j] || d.frames[i + j]; return f && f.map(q => [q[0] * d.w, q[1] * d.h]); };
@@ -480,31 +462,16 @@ async function loadFile(id, file, src) {
   if (d.frames) { d.keys = findKeys(d.frames, d.fps, d.h, d.w) || d.keys; d.crop = findCrop(d.frames, d.w, d.h, d.fps, d.keys); }
   R[id].u = null;
   const old = src ? src.settings : saved.panes && saved.panes[d.fp];
-  if (old) { Object.assign(st.p[id], { off: old.off || 0, imp: old.imp ?? null, view: old.view || '측면', mir: !!old.mir }); st.dr[id] = old.dr || []; }
+  if (old) { Object.assign(st.p[id], { off: old.off || 0, imp: old.imp ?? null, view: '측면', mir: false }); st.dr[id] = old.dr || []; }
   st.playing = false; toAddr = true; // 손잡이는 어드레스 위치에서 시작(타임라인은 준비 단계부터)
   refresh(); persist();
   planeFor(id, d, stale);
   if (d.keys) {
     const k = d.keys;
-    showOv(id, `<div><b>임팩트를 찾았습니다</b><br><small>${k.imp.toFixed(2)}초 · 신뢰도 ${k.conf}${k.swings > 1 ? ` · 스윙 후보 ${k.swings}개 중 가장 뚜렷한 것` : ''}<br>틀리면 −1/+1 또는 더보기 → 여기가 임팩트로 고치세요${old ? '<br>지난번 작업(보정·그림)을 복원했습니다' : ''}</small><br><br><button class="big" data-a="ok" data-p="${id}">확정</button></div>`);
+    showOv(id, `<div><b>임팩트를 찾았습니다</b><br><small>${k.imp.toFixed(2)}초 · 신뢰도 ${k.conf}${k.swings > 1 ? ` · 스윙 후보 ${k.swings}개 중 가장 뚜렷한 것` : ''}<br>틀리면 아래 −1/+1로 한 프레임씩 고치세요${old ? '<br>지난번 작업(보정·그림)을 복원했습니다' : ''}</small><br><br><button class="big" data-a="ok" data-p="${id}">확정</button></div>`);
   } else {
-    showOv(id, `<div><b>${d.frames ? '스윙을 찾지 못했습니다' : '자동 분석을 못 했습니다'}</b><br><small>${esc(d.err || '손이 올라갔다 내려오는 동작이 뚜렷하지 않습니다.')}<br>"이 영상만 ▶"과 ◀ ▶로 임팩트 프레임을 찾은 뒤<br>더보기 → "여기가 임팩트"를 누르세요.</small><br><br><button class="big" data-a="ok" data-p="${id}">알겠습니다</button></div>`);
+    showOv(id, `<div><b>${d.frames ? '스윙을 찾지 못했습니다' : '자동 분석을 못 했습니다'}</b><br><small>${esc(d.err || '손이 올라갔다 내려오는 동작이 뚜렷하지 않습니다.')}<br>이 영상은 자세 지점(어드레스·탑·임팩트)에 맞출 수 없습니다.<br>"이 영상만 ▶"으로 따로 보거나, 사람이 크게 나오게 다시 찍어 주세요.</small><br><br><button class="big" data-a="ok" data-p="${id}">알겠습니다</button></div>`);
   }
-}
-// 열려 있는 영상을 그 자리에서 다시 분석(보정·그림은 유지)
-async function reanalyze(id) {
-  const d = D[id]; if (!d || !d.w) return;
-  if (d.rowId) { toast('올려 둔 영상은 이미 분석 결과가 함께 저장돼 있습니다'); return; }
-  const my = ++seq[id], stale = () => my !== seq[id];
-  st.playing = false; st.p[id].det = false;
-  const a = await runAnalysis(id, R[id].vd, stale);
-  if (!a || stale()) return;
-  Object.assign(d, a);
-  R[id].u = null;
-  refresh();
-  planeFor(id, d, stale);
-  showOv(id, d.keys ? `<div><b>다시 분석했습니다</b><br><small>임팩트 ${d.keys.imp.toFixed(2)}초 · 신뢰도 ${d.keys.conf}</small><br><br><button class="big" data-a="ok" data-p="${id}">확정</button></div>`
-    : `<div><b>스윙을 찾지 못했습니다</b><br><small>더보기 → "여기가 임팩트"로 직접 지정하세요</small><br><br><button class="big" data-a="ok" data-p="${id}">알겠습니다</button></div>`);
 }
 async function runAnalysis(id, v, stale) {
   const prog = (f, m) => !stale() && showOv(id, `<div><b>자세 분석 중 ${Math.round(f * 100)}%</b><div class="pg"><i style="width:${(f * 100).toFixed(0)}%"></i></div><small>${esc(m)}</small><br><br><button data-a="cancel" data-p="${id}">취소하고 직접 지정</button></div>`);
@@ -529,23 +496,20 @@ function act(a, id, b) {
     case 'play': st.playing = !st.playing; if (st.playing && st.t >= T1 - 0.01) st.t = T0; break;
     case 'back': st.playing = false; st.t = Math.max(T0, st.t - 1 / fps('A')); break;
     case 'fwd': st.playing = false; st.t = Math.min(T1, st.t + 1 / fps('A')); break;
-    case 'mode':
-      st.mode = b.dataset.k;
-      if (st.mode !== 'impact' && !(rel('A') && rel('B'))) toast(`두 영상 모두 자동 분석이 돼야 ${st.mode === 'addr' ? '어드레스' : '구간'} 맞춤이 됩니다`);
-      else if (st.mode === 'addr') { st.playing = false; st.t = rel('A').addr - st.p.A.off; } // 맞춘 어드레스 장면부터
+    case 'mode': { // 그 자세에 맞추고 재생 위치도 그 자세로(거기서 바로 볼 수 있게)
+      st.mode = b.dataset.k; st.playing = false;
+      const r = rel('A') || rel('B'), k = KEY[st.mode];
+      if (r) st.t = r[k] - (rel('A') ? st.p.A.off : st.p.B.off); else toast('자동 분석된 영상이 없습니다');
+      if (st.mode !== 'impact' && r && !(rel('A') && rel('B'))) toast('두 영상 모두 자동 분석이 돼야 두 영상을 그 자세에 맞춥니다');
       break;
-    case 'jump': { st.playing = false; const r = rel('A') || rel('B'); if (r) st.t = r[b.dataset.k] - (rel('A') ? st.p.A.off : st.p.B.off); else toast('자동 분석된 영상이 없습니다'); break; }
+    }
     case 'solo': if (!p.det) { p.det = true; p.play = true; } else p.play = !p.play; break;
     case 'sync': p.det = false; p.play = false; break;
     case 'sb': p.play = false; R[id].vd.currentTime = Math.max(0, R[id].vd.currentTime - 1 / fps(id)); return;
     case 'sf': p.play = false; R[id].vd.currentTime = R[id].vd.currentTime + 1 / fps(id); return;
     case 'n-': p.off -= 1 / fps(id); break;
     case 'n+': p.off += 1 / fps(id); break;
-    case 'here': p.imp = R[id].vd.currentTime; p.off = 0; p.det = false; p.play = false; st.t = 0; st.playing = false; toast(id + '의 임팩트를 지금 프레임으로 정했습니다'); break;
-    case 'view': p.view = VIEWS[(VIEWS.indexOf(p.view) + 1) % VIEWS.length]; break;
-    case 'mir': p.mir = !p.mir; R[id].u = null; break;
     case 'zr': resetView(id); return;
-    case 'redo': reanalyze(id); return;
     case 'tool': st.tool = b.dataset.k; tmp = null; IDS.forEach(drawD); break;
     case 'undo': if (tmp) tmp = null; else st.dr[st.last].pop(); break;
     case 'clear': st.dr[id] = []; tmp = null; toast(id + ' 화면의 그림을 모두 지웠습니다'); break;
@@ -558,7 +522,6 @@ function act(a, id, b) {
       toast(st.last + '의 그림을 ' + o + '의 같은 화면 위치로 복사했습니다'); break;
     }
     case 'pos': st.pos = b.dataset.k; break;
-    case 'more': { const m = $('#mr' + id); m.hidden = !m.hidden; b.setAttribute('aria-expanded', !m.hidden); return; }
     case 'load': pending = id; $('#file').click(); return;
     case 'cancel': cancel[id] = true; return;
     case 'login': loginSheet(); return;
@@ -597,7 +560,6 @@ function sync(force) {
     const tg = Math.max(0, Math.min((v.duration || 99) - 0.02, target(id)));
     if (st.playing) {
       let pr = st.speed;
-      if (id === 'B' && phaseOn()) pr = st.speed * Math.max(0.25, Math.min(4, slope(st.t, rel('A'), rel('B'))));
       pr = Math.max(0.0625, Math.min(4, pr));
       if (Math.abs(v.playbackRate - pr) > 0.01) v.playbackRate = pr;
       if (v.paused) v.play().catch(() => {});
@@ -647,6 +609,7 @@ requestAnimationFrame(loop);
 $('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(); });
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeSheet(); });
 // 로그인 상태(메일 링크로 돌아온 경우 포함). 연결 실패해도 영상 비교는 그대로 동작
-cloud.onAuth(u => { user = u; authUI(); }).then(() => cloud.currentUser()).then(u => { user = u; authUI(); }).catch(() => { $('#loginBtn').hidden = true; });
+// 2026-12-30 사용자 결정: 로그인·클라우드 저장은 지금 안 씀 → 버튼을 빼고 연결도 하지 않음(코드는 다시 쓸 때를 위해 둠)
+// cloud.onAuth(u => { user = u; authUI(); }).then(() => cloud.currentUser()).then(u => { user = u; authUI(); }).catch(() => {});
 // 다른 곳에서 쓰지 않지만 자동 확대 계산을 다시 쓸 때를 위해 내보냄
 export { findCrop };

@@ -35,7 +35,6 @@ svg.dr{pointer-events:none}
 .pc small{font-size:13px;color:var(--mute);padding:0 4px;font-variant-numeric:tabular-nums}
 .grp{display:inline-flex;align-items:center;gap:3px}
 .grp[hidden]{display:none}
-.more{flex-wrap:wrap;gap:5px}
 button,select{font:inherit;font-size:14px;color:var(--ink);background:var(--btn);border:1px solid var(--line);border-radius:8px;min-height:44px;padding:0 11px;cursor:pointer}
 button:disabled{opacity:.45;cursor:default}
 button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
